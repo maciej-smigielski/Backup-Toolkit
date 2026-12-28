@@ -77,7 +77,7 @@ For a complete documentation overview, see the [Documentation index](Docs/README
 
 ## Built With
 
-- [Rclone GitHub](https://github.com/rclone/rclone) ([Rclone.org](https://rclone.org/)) - command-line program used to sync and transfer files to/from cloud storage providers. Backup Toolkit is tested against Rclone v1.75.1, but this version is not bundled with the toolkit and must be downloaded and installed separately; see [Installation](Docs/Installation.md).
+- [Rclone GitHub](https://github.com/rclone/rclone) ([Rclone.org](https://rclone.org/)) - command-line program used to sync and transfer files to/from cloud storage providers. Backup Toolkit is tested against Rclone v1.76.0, but this version is not bundled with the toolkit and must be downloaded and installed separately; see [Installation](Docs/Installation.md).
 - [PSToml GitHub](https://github.com/jborean93/PSToml) - PowerShell module used to read and write TOML configuration files. Backup Toolkit is bundled with and tested against PSToml v0.5.0. Newer PSToml versions may also be installed when needed; see [Installation](Docs/Installation.md).
 
 ## Support and responsibilities

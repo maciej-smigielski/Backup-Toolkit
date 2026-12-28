@@ -32,10 +32,11 @@ Status markers used per item:
 
 - [ ] Create the specified file when it does not exist for command-line invocations of `BT-Rclone-Config`, `BT-File-Credentials`, and `BT-Mail-Credentials`.
 - [ ] Allow launching `BT-File-Credentials` in `BT-Rclone-Config`.
-- [ ] Show password ststus (empty, readable) from `BT-File-Credentials` in `BT-Rclone-Config`.
+- [ ] Show password status (empty, readable) from `BT-File-Credentials` in `BT-Rclone-Config`.
 - [ ] Fix Windows Task Scheduler path handling in `BT-Plan-Schedule`, including backslashes and quoting in the generated action arguments.
 - [ ] Log the contents of the active filter file in `BT-Backup`.
 - [ ] Add configurable retention policies for archive and log files.
+- [ ] Coordinate locking between `BT-Backup` and `BT-Shutdown`, case where a backup starts exactly as `BT-Shutdown` begins.
 
 ---
 
@@ -47,12 +48,11 @@ Status markers used per item:
 - [?] Support rclone `crypt` remotes for backup sources and destinations.
 - [?] Sending mail when running with `-ValidateOnly` / `-ValidateJobs`.
 - [ ] Move shared `BT-Plan-Schedule` functions into a library.
-- [ ] Coordinate locking between `BT-Backup` and `BT-Shutdown`, case where a backup starts exactly as `BT-Shutdown` begins.
 - [ ] Move variable initialization from `BTCommon` script bootstrap into the `BT.Common` library.
 - [ ] Move mail handling into the `BT.Common` library.
 - [ ] Move credential handling into a shared library.
 - [ ] Reuse the credential file-type check consistently across `BT-File-Credentials` and `BT-Mail-Credentials`.
-- [?] Separate minimal configuration loading from loading the remaining settings in `BT-Backup` and `BT-Plan`.
+- [ ] Skip the coordinator lock and the shutdown check in `BT-Backup` when it is run with `-FromPlan`.
 - [?] Allow `BT-Plan` to reference separate configuration files for individual `BT-Backup` jobs instead of defining them in the main plan configuration.
 - [?] Run BT-Backup with ConfigDir (BackupHome) parameter in place of ConfigFile.
 - [?] Add UX to configure BT-Backup and BT-Plan including TOML files content.

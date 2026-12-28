@@ -40,7 +40,7 @@ param(
 try {
 
 # Wersja skryptu
-$ScriptVersion = "26.11.02.0"
+$ScriptVersion = "26.12.28.0"
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -80,13 +80,9 @@ catch {
 # Inicjalizacja modułu BT.Common
 $null = Initialize-BTCommon -DebugMode:$DebugMode -DebugToConsole:$true -ApplicationTitle:$Script.BaseName
 
-# Definicje kodów wyjścia i odpowiadających im komunikatów błędów
-$ExitDefinitions = @{
-    Success = @{ Code = ""; Message = "Completed successfully" }                    # Zakończono pomyślnie, wartość "" bo przez output zwracana jesy odczytana wartość
-    Unhandled = @{ Code = 1; Message = "Unhandled exception" }                      # Nieobsłużony wyjątek, proces zatrzymany, w write-error wartość Code i Message wpisane jawnie 
-    General = @{ Code = 101; Message = "General error, process stopped" }           # Ogólny błąd, proces zatrzymany
-    Param = @{ Code = 102; Message = "Parameter error, process stopped" }           # Błąd parametru, proces zatrzymany
-    Credentials = @{ Code = 103; Message = "Credentials error, process stopped" }   # Błąd odczytu poświadczeń, proces zatrzymany
+# Definicje lokalnych kodów wyjścia skryptu i odpowiadających im komunikatów błędów, numeracja wspólna z $BTExit (BT.Common)
+$ScriptExit = @{
+    SuccessNoCode = @{ Code = ""; Message = "Completed successfully" }              # Zakończono pomyślnie, wartość "" bo przez output zwracana jesy odczytana wartość
 }
 
 # Script information
@@ -104,7 +100,7 @@ Write-Log -LogLine ("Arg.DebugMode: >$($DebugMode)<") -DebugLevel:$true
 
 # Sprawdzenie parametrów
 if ([string]::IsNullOrWhiteSpace($ConfigFile)) {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage "Parameter Arg.ConfigFile is empty." -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -118,7 +114,7 @@ $FileCredentialsFileData = ""
 try {
     $FileCredentialsFileData = Import-Clixml -Path $ConfigFile
 } catch {
-    $ExitResult_local=$ExitDefinitions.Param
+    $ExitResult_local=$BTExit.CredentialsFileRead
     Write-LogError -LogMessage "Load ConfigFile." -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$_ `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -137,7 +133,7 @@ try {
         [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($SecurePassword)
     )
 } catch {
-    $ExitResult_local=$ExitDefinitions.Credentials
+    $ExitResult_local=$BTExit.DecodePassword
     Write-LogError -LogMessage "Get File Password." -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$_ `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -146,7 +142,7 @@ try {
 }
 
 Write-Log -LogLine ($plainTextPassword) -WriteToHost:$true
-return $($ExitDefinitions.Success).Code
+return $($ScriptExit.SuccessNoCode).Code
 
 } catch {
     # Wyświetla nieobsłużony wyjątek, jeśli wystąpił w bloku try-catch

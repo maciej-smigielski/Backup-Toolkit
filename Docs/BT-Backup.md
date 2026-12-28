@@ -30,17 +30,17 @@ The script does **not** manage rclone configuration or credentials directly (tho
 | --- | --- |
 | Script | `Tools/BT-Backup.ps1` |
 | CMD wrapper | `Tools/BT-Backup.cmd` |
-| Bundled rclone | `Tools/Utilities/Rclone/rclone.exe` |
-| Related documentation | `Docs/BT-Plan.md`, `Docs/BT-Rclone-Config.md`, `Docs/BT-File-Credentials.md`, `Docs/BT-Mail-Credentials.md`, `Docs/Glossary.md` |
+| Default rclone location | `Tools/Utilities/Rclone/rclone.exe` |
+| Related documentation | `Docs/BT-Backup-Recipes.md`, `Docs/BT-Plan.md`, `Docs/BT-Rclone-Config.md`, `Docs/BT-File-Credentials.md`, `Docs/BT-Mail-Credentials.md`, `Docs/Glossary.md` |
 
 ---
 
 ## Requirements
 
 - Windows PowerShell 5.1
-- `BT.Common` module (`Tools/Modules/BT.Common/BT.Common.psd1`) for logging, locking, session temp folder, and controlled exit
-- `PSToml` module (`Tools/Modules/PSToml/PSToml.psd1`) for parsing the `.BT-Plan` file
-- `rclone.exe` — either the bundled binary or a custom one referenced via `[rclone].rclone_prog`
+- `BT.Common` module (`Tools/Modules/BT.Common/BT.Common.psd1`) for logging, locking, session temp folder, configuration readers, and controlled exit
+- `PSToml` module (`Tools/Modules/PSToml/PSToml.psd1`) for parsing the `.BT-Backup` file
+- `rclone.exe` — either at the default location `Tools/Utilities/Rclone/rclone.exe` or a custom one referenced via `[rclone].rclone_prog`
 - A valid `.BT-Backup` configuration file (see [Configuration file](#configuration-file)) placed in the target **BackupHome** (`BackupData/<backup_name>/`)
 - For remote sources / destinations: a working `.BT-Rclone-Config` (optionally protected by a `.BT-File-Credentials` file)
 - For e-mail reports: a DPAPI-protected `.BT-Mail-Credentials` file readable by the current user
@@ -54,26 +54,28 @@ Network access is required only when the source or the destination is a remote r
 1. Parses command-line parameters and validates that `-ConfigFile` points to an existing `*.BT-Backup` file.
 2. Resolves the log directory (`-LogPath` or `<config-dir>/logs/`) and creates a session log file `BT-Backup_<backup_name>_<yyyy-MM-dd_HH-mm-ss>_<PID>.log`.
 3. Imports the `BT.Common` and `PSToml` modules and initialises `$BTCommon` runtime flags.
-4. Reads and parses the `.BT-Backup` TOML file, validates each section (`bt-backup`, `runtime`, `mail`, `source`, `destination`, `rclone`) and checks that `backup_name` and `backup_data` match the file / folder layout.
-5. Resolves optional runtime folders (`temp_path`, `lock_path`) and mail settings; expands environment variables where allowed.
-6. Builds the rclone source path (`source_system:source_path` or a local path) and, when `source_filter = true`, locates the matching `.BT-Filter` file.
-7. Builds the destination path — either the local **BackupHome** (Colocated Backup) or a remote path derived from `destination_system` / `destination_storage` (Split Backup).
-8. Optionally loads and decrypts the rclone config password from `rclone_credentials` (`.BT-Rclone-Config`) and mail credentials from `mail_credentials` (`.BT-Mail-Credentials`).
-9. Acquires the coordinator lock (`Open-CoordinatorLockFile`), checks for a pending or ongoing system shutdown (`Test-ShutdownPending`), and acquires the session lock (`Open-SessionLockFile`) only if the check succeeds. Releases the coordinator lock (`Close-CoordinatorLockFile`) before continuing.
-10. Checks the rclone version by running `rclone --version`.
-11. Validates the destination layout: `current/` and `archive/` must exist under `<destination>/<backup_name>/`. For remote destinations the check uses `rclone lsjson`.
-12. Runs `rclone sync <source> <current>` with `--backup-dir <archive/archive_<timestamp>_<PID>>` plus the switches implied by the config (`--filter-from`, `--track-renames …`, `--iclouddrive-service photos`, `--fix-case` / `--create-empty-src-dirs` / `--delete-excluded` when the matching `destination_fc` / `destination_cesd` / `destination_de` flags are `true`, `--log-level INFO`, `--log-file …`, and `--dry-run` under `-DryRun`).
-13. Collects archive statistics (file count and total bytes in the new `archive_<timestamp>_<PID>/` folder) and derives the `(ATDR)` summary flags from the tail of the rclone log.
-14. Composes the HTML mail body, packages the session log and rclone log into a ZIP if `mail_attach_log = true`, and sends the mail via `Send-MailMessage` when e-mail is enabled and `-NoMail` was not passed.
-15. When `-FromPlan` is set, streams control records to stdout so that `BT-Plan` can consume the mail body, log paths and flags.
-16. Removes the session temp directory and the session lock file.
-17. Exits via `Exit-Pause` with the single or aggregated exit code (see [Exit codes](#exit-codes)).
+4. Reads and parses the `.BT-Backup` TOML file, reads each key of the sections (`bt-backup`, `runtime`, `mail`, `source`, `destination`, `rclone`) with the `BT.Common` configuration reader `Read-ConfigValue` (type check, default value, required key, empty-string rule; structural errors use codes `821`–`824`), and checks that `backup_name` and `backup_data` match the file / folder layout. Each value is validated right after it is read, so the first invalid key stops validation.
+5. Uses the `temp_path` key in `[runtime]` (default `%TEMP%`) for rclone's `--temp-dir` and `--cache-dir`, and as the parent folder for a unique session subfolder. The folder must already exist; environment variables are expanded.
+6. Uses the `lock_path` key in `[runtime]` (default: the folder containing the `.BT-Backup` file) for the session and coordinator lock files. The folder must already exist; environment variables are expanded.
+7. Reads `[mail]` settings: splits `mail_to` into recipients and resolves the `mail_credentials` path when configured. Environment variables in the credential path are expanded.
+8. Builds the rclone source path (`source_system:source_path` or a local path) and, when `source_filter = true`, locates the matching `.BT-Filter` file.
+9. Builds the destination path — either the local **BackupHome** (Colocated Backup) or a remote path derived from `destination_system` / `destination_storage` (Split Backup).
+10. Optionally loads and decrypts the rclone config password from `rclone_credentials` (`.BT-File-Credentials`; a decoding failure is recorded as `133`) and loads mail credentials from `mail_credentials` (`.BT-Mail-Credentials`).
+11. Acquires the coordinator lock (`Open-CoordinatorLockFile`), checks for a pending or ongoing system shutdown (`Test-ShutdownPending`), and acquires the session lock (`Open-SessionLockFile`) only if the check succeeds. Releases the coordinator lock (`Close-CoordinatorLockFile`) before continuing.
+12. Checks the rclone version by running `rclone --version`.
+13. Validates the destination layout: the storage root, `<backup_name>/`, `current/` and `archive/` must exist as directories under `<destination>/`; otherwise the check reports `203`. Remote destinations are checked with `rclone lsjson`; a listing failure is reported as `202`.
+14. Runs `rclone sync <source> <current>` with `--backup-dir <archive/archive_<timestamp>_<PID>>` plus the switches implied by the config (`--filter-from`, `--track-renames --track-renames-strategy hash`, `--iclouddrive-service photos`, `--fix-case` / `--create-empty-src-dirs` / `--delete-excluded` when the matching `destination_fc` / `destination_cesd` / `destination_de` flags are `true`, `--log-level INFO`, `--log-file …`, and `--dry-run` under `-DryRun`).
+15. Collects archive statistics (file count and total bytes in the new `archive_<timestamp>_<PID>/` folder) and derives the `(ATDR)` summary flags from the tail of the rclone log.
+16. Composes the HTML mail body, packages the session log and rclone log into a ZIP if `mail_attach_log = true`, and sends the mail via `Send-MailMessage` when e-mail is enabled and `-NoMail` was not passed.
+17. When `-FromPlan` is set, streams control records to stdout so that `BT-Plan` can consume the mail body, log paths and flags.
+18. Removes the session temp directory and the session lock file.
+19. Exits via `Exit-Pause` with the single or aggregated exit code (see [Exit codes](#exit-codes)).
 
-Under `-ValidateOnly` the script stops after step 11 — no rclone `sync`, no stats collection, no mail. Under `-DryRun` steps 12–14 still execute, but rclone is called with `--dry-run` so no data is written.
+Under `-ValidateOnly` the script stops after step 13 — no rclone `sync`, no stats collection, no mail. Under `-DryRun` steps 14–16 still execute, but rclone is called with `--dry-run` so no data is written.
 
 ### Startup safeguards
 
-After configuration validation, `BT-Backup` checks Windows shutdown events recorded since the last boot via [BT.Common](./BT.Common.md). An ongoing shutdown produces `BTCommonShutdownStarted` (`807`); a shutdown request without a later cancellation produces `BTCommonShutdownPending` (`808`). Either condition prevents session lock acquisition and rclone execution; reporting and cleanup still follow the normal error path.
+After configuration validation, `BT-Backup` checks Windows shutdown events recorded since the last boot via [BT.Common](./BT.Common.md). An ongoing shutdown produces `$BTExit.ShutdownStarted` (`811`); a shutdown request without a later cancellation produces `$BTExit.ShutdownPending` (`812`). Either condition prevents session lock acquisition and rclone execution; reporting and cleanup still follow the normal error path.
 
 The coordinator lock is `<lock_path>/.<lock-directory-name>` (for example, `Locks/.Locks`). It serializes the shutdown check and session lock acquisition for processes using the same lock directory. It is released after this startup sequence, including when the shutdown check or session lock acquisition fails; the separate session lock remains open until session cleanup. Coordinator lock acquisition uses up to 30 attempts with one-second intervals.
 
@@ -87,7 +89,7 @@ The parameter block uses `CmdletBinding()`, so PowerShell binding rules apply (p
 
 ### `-ConfigFile <path>`
 
-**Required.** Path to the `.BT-Backup` configuration file. The extension must be `.BT-Backup` (case-insensitive), the file's base name must match `bt-backup.backup_name`, must not contain spaces or start with a dot, and its parent directory must equal `<backup_data>/<backup_name>/` after environment-variable expansion.
+**Required.** Path to the `.BT-Backup` configuration file. The extension must be `.BT-Backup` (case-insensitive), the file's base name must match `bt-backup.backup_name` inside the TOML, must not contain spaces or dots, and its parent directory must equal `<backup_data>/<backup_name>/` after environment-variable expansion.
 
 ### `-LogPath <path>`
 
@@ -123,70 +125,76 @@ Optional switch (inherited from `CmdletBinding()`). Enables `Write-Log` lines fl
 
 `.BT-Backup` is a TOML file. Its base name must match `bt-backup.backup_name`, and it must live in `<backup_data>/<backup_name>/` — the Backup's **BackupHome** on `BackupData/` (see [Glossary](./Glossary.md)). All keys are case-sensitive; environment variables in path values are expanded before existence checks. String values that contain Windows paths with `\` should be wrapped in single quotes (`'C:\path\to\file'`), since TOML treats `\` inside double-quoted strings as an escape sequence.
 
+Every key is read with the `BT.Common` configuration reader (see [BT.Common](./BT.Common.md)). A section that is not a TOML table fails with `821`, a value of the wrong type with `822`, a missing required key with `823`, and an empty or whitespace-only string with `824` — unless the key has **Empty allowed** set to `yes` below. Missing optional sections and keys take the listed defaults; unknown keys are ignored.
+
 By convention, a `.BT-Backup` file lives in a **BackupHome** subfolder, together with a `logs/` subfolder, which sits inside the **BackupData** container, which sits inside the **BackupRepository** (see [Glossary](./Glossary.md)).
 
 ### `[bt-backup]`
 
 Mandatory section.
 
-| Key | Type | Required | Meaning |
-| --- | --- | --- | --- |
-| `backup_name` | string | yes | Name of the **Backup** as defined in the [Glossary](./Glossary.md). The Backup's **BackupHome** folder inside `BackupData/` is named after this value (`BackupData/<backup_name>/`), and the same value must be used as the base name of the `.BT-Backup` config file that lives inside it. |
-| `backup_data` | string | yes | Parent **BackupData** folder that contains the `<backup_name>/` **BackupHome**. Its main purpose is a safety check: `BT-Backup` compares this value with the actual location of the `.BT-Backup` file and refuses to run when they disagree, which prevents accidental execution against a **BackupHome** or **BackupData** folder that was moved to a different path. Also used as the default local destination for **Colocated Backups** (see [Glossary](./Glossary.md)). |
+| Key | Type | Required | Default | Empty allowed | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `backup_name` | string | yes | — | no | Name of the **Backup** as defined in the [Glossary](./Glossary.md). The Backup's **BackupHome** folder inside `BackupData/` is named after this value (`BackupData/<backup_name>/`), and the same value must be used as the base name of the `.BT-Backup` config file that lives inside it. |
+| `backup_data` | string | yes | — | no | Parent **BackupData** folder that contains the `<backup_name>/` **BackupHome**. Its main purpose is a safety check: `BT-Backup` compares this value with the actual location of the `.BT-Backup` file and refuses to run when they disagree, which prevents accidental execution against a **BackupHome** or **BackupData** folder that was moved to a different path. Also used as the default local destination for **Colocated Backups** (see [Glossary](./Glossary.md)). |
 
 ### `[runtime]`
 
 Optional section.
 
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `temp_path` | string | `%TEMP%` | Parent folder for the session temp directory and rclone's `--temp-dir` / `--cache-dir`. |
-| `lock_path` | string | folder of the `.BT-Backup` file | Folder for the session lock `BT-Backup_<backup_name>.lock` and the startup coordinator lock `.<lock-directory-name>`. Processes must use the same folder to share the coordinator lock. |
+| Key | Type | Required | Default | Empty allowed | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `temp_path` | string | no | `%TEMP%` | no | Parent folder for the session temp directory and rclone's `--temp-dir` / `--cache-dir`. Must be an existing directory. |
+| `lock_path` | string | no | folder of the `.BT-Backup` file | no | Must be an existing directory. Folder for the session lock `BT-Backup.<backup_name>.lock` and the startup coordinator lock `.<lock-directory-name>`. Processes must use the same folder to share the coordinator lock. Use the same folder as the BT-Shutdown `flag_path` to block shutdown during a session; see [Setup Guide](./Setup-Guide.md#step-5-create-a-backup). |
 
 ### `[mail]`
 
 Optional section. E-mail is sent only when both `mail_to` and `mail_credentials` are provided and valid.
 
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `mail_to` | string | — | Recipient address, or a list separated by `;`. Empty entries are ignored. |
-| `mail_credentials` | string | — | Path to a `.BT-Mail-Credentials` file (see [BT-Mail-Credentials](./BT-Mail-Credentials.md)). |
-| `mail_attach_log` | boolean | `false` | When `true`, attach a ZIP with the session log and the rclone log. |
+| Key | Type | Required | Default | Empty allowed | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `mail_to` | string | no | `""` | yes | Recipient address, or a list separated by `;`. Empty entries are ignored, but a non-empty value must contain at least one recipient (`143`). Empty disables mail. |
+| `mail_credentials` | string | no | `""` | yes | Path to a `.BT-Mail-Credentials` file (see [BT-Mail-Credentials](./BT-Mail-Credentials.md)). Environment variables are expanded. Empty disables mail. |
+| `mail_attach_log` | boolean | no | `false` | — | When `true`, attach a ZIP with the session log and the rclone log. |
 
 ### `[source]`
 
-Mandatory section describing the rclone source. At least one of `source_system` / `source_path` must be non-empty.
+Section describing the rclone source. At least one of `source_system` / `source_path` must be non-empty, otherwise validation fails with `102`; in practice the section is therefore mandatory.
 
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `source_system` | string | *(local)* | Rclone remote name (e.g. `onedrive`). Empty means local. |
-| `source_path` | string | — | Source path (local or under the remote). Combined with `source_system` as `system:path`. |
-| `source_filter` | boolean | `false` | When `true`, use the sibling `<backup_name>.BT-Filter` file as `--filter-from` (rclone's standard filter-file format; see [Glossary](./Glossary.md#file-types)). |
-| `source_renames` | boolean | `false` | When `true`, add `--track-renames --track-renames-strategy hash` to detect and follow renames. |
-| `source_iphotos` | boolean | `false` | When `true`, add `--iclouddrive-service photos` (used for iCloud Photo Library backups). |
+See [Source recipes](./BT-Backup-Recipes.md#source-recipes) for local folders, OneDrive, iCloud Drive, iCloud Photos and HTTP servers.
+
+| Key | Type | Required | Default | Empty allowed | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `source_system` | string | no | `""` | yes | Rclone remote name (e.g. `onedrive`). Empty means local. |
+| `source_path` | string | no | `""` | yes | Source path (local or under the remote). Combined with `source_system` as `system:path`. |
+| `source_filter` | boolean | no | `false` | — | When `true`, use the sibling `<backup_name>.BT-Filter` file as `--filter-from` (rclone's standard filter-file format; see [Glossary](./Glossary.md#file-types)). |
+| `source_renames` | boolean | no | `false` | — | When `true`, add `--track-renames --track-renames-strategy hash` to detect and follow renames. |
+| `source_iphotos` | boolean | no | `false` | — | When `true`, add `--iclouddrive-service photos` to read iCloud Photos through an `iclouddrive` remote created with service `drive`. |
 
 ### `[destination]`
 
 Optional section describing the rclone destination. If both `destination_system` and `destination_storage` are empty, the destination is the local **BackupHome** in `backup_data` — a **Colocated Backup**. Otherwise the destination is a **Split Backup** on a remote or on a separate storage root (see [Glossary](./Glossary.md)).
 
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `destination_system` | string | *(local)* | Rclone remote name for the destination. Empty means local. |
-| `destination_storage` | string | `backup_data` | Root of the destination storage. Must contain `<backup_name>/current/` and `<backup_name>/archive/`. |
-| `destination_posix` | boolean | `true` | Interpreted only when `destination_system` is provided. For a remote destination, `true` uses forward slashes and `false` uses backslashes in rclone paths. |
-| `destination_fc` | boolean | `true` | When `true`, add `--fix-case` so rclone renames destination entries whose case does not match the source (useful on case-insensitive backends). |
-| `destination_cesd` | boolean | `true` | When `true`, add `--create-empty-src-dirs` so rclone recreates empty source directories on the destination. |
-| `destination_de` | boolean | `true` | When `true`, add `--delete-excluded` so rclone removes files at the destination that are excluded by the current filter rules. |
+See [Destination recipes](./BT-Backup-Recipes.md#destination-recipes) for colocated storage, a separate local folder and OneDrive.
+
+| Key | Type | Required | Default | Empty allowed | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `destination_system` | string | no | `""` | yes | Rclone remote name for the destination. Empty means local. |
+| `destination_storage` | string | no | `""` | yes | Root of the destination storage. Must contain `<backup_name>/current/` and `<backup_name>/archive/` (otherwise `203`). When both `destination_system` and `destination_storage` are empty, `backup_data` is used. |
+| `destination_posix` | boolean | no | `true` | — | Interpreted only when `destination_system` is provided. For a remote destination, `true` uses forward slashes and `false` uses backslashes in rclone paths. |
+| `destination_fc` | boolean | no | `true` | — | When `true`, add `--fix-case` so rclone renames destination entries whose case does not match the source (useful on case-insensitive backends). |
+| `destination_cesd` | boolean | no | `true` | — | When `true`, add `--create-empty-src-dirs` so rclone recreates empty source directories on the destination. |
+| `destination_de` | boolean | no | `true` | — | When `true`, add `--delete-excluded` so rclone removes files at the destination that are excluded by the current filter rules. |
 
 ### `[rclone]`
 
 Optional section pointing to the rclone binary and its configuration.
 
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `rclone_prog` | string | bundled `Tools/Utilities/Rclone/rclone.exe` | Rclone executable to invoke. |
-| `rclone_config` | string | rclone default (`%APPDATA%\rclone\rclone.conf`) | Path to an rclone config file (a `.BT-Rclone-Config` — see [BT-Rclone-Config](./BT-Rclone-Config.md) — or a plain `rclone.conf` at any location), passed to rclone as `--config`. |
-| `rclone_credentials` | string | — | Path to a `.BT-File-Credentials` file (see [BT-File-Credentials](./BT-File-Credentials.md)) holding the password of `rclone_config`. Decrypted in memory and injected via the `RCLONE_CONFIG_PASS` environment variable. |
+| Key | Type | Required | Default | Empty allowed | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `rclone_prog` | string | no | `<BackupToolkitHome>/Tools/Utilities/Rclone/rclone.exe` | no | Rclone executable to invoke. When the key (or the whole `[rclone]` section) is omitted, `rclone.exe` from the default location under the Backup-Toolkit installation directory (**BackupToolkitHome**) is used. When given, it must point to an existing file; an explicitly empty value (`rclone_prog = ""`) does not fall back to the default location and fails with `824`. |
+| `rclone_config` | string | no | `""` — rclone default (`%APPDATA%\rclone\rclone.conf`) | yes | Path to an rclone config file (a `.BT-Rclone-Config` — see [BT-Rclone-Config](./BT-Rclone-Config.md) — or a plain `rclone.conf` at any location), passed to rclone as `--config`. |
+| `rclone_credentials` | string | no | `""` — no password | yes | Path to a `.BT-File-Credentials` file (see [BT-File-Credentials](./BT-File-Credentials.md)) holding the password of `rclone_config`. Decrypted in memory and injected via the `RCLONE_CONFIG_PASS` environment variable. |
 
 ---
 
@@ -199,22 +207,25 @@ Optional section pointing to the rclone binary and its configuration.
 | `0` | `Success` | Backup completed successfully. |
 | `1` | `Unhandled` | Unhandled exception in the outer `try/catch`. |
 | `101` | `General` | General validation error (parameters, log directory, config file existence). Log file may not have been created. |
-| `102` | `Param` | Configuration parameter error (`backup_name` / `backup_data` mismatch, invalid `[source]` / `[destination]` / `[runtime]` / `[mail]` values, missing `.BT-Filter` when required). |
-| `103` | `ParamRead` | Unable to read `.BT-Backup` file. |
-| `104` | `ParamShow` | Unable to render the parsed content of the `.BT-Backup` file (debug output). |
-| `105` | `ParamParse` | `.BT-Backup` content violates the expected schema. |
-| `106` | `ParamDest` | Destination validation failed (`current/` / `archive/` missing, remote listing failure, `rclone_config` / `rclone_credentials` unusable). |
+| `102` | `Param` | Invalid configuration parameter, such as a `backup_name` / `backup_data` mismatch, a missing required `.BT-Filter`, an invalid configured path, or a credential file specified by `mail_credentials` or `rclone_credentials` that could not be loaded. |
 | `111` | `Multiple` | More than one error condition occurred in the same run. |
-| `121` | `RcloneVersion` | `rclone --version` failed or its output could not be parsed. |
-| `122` | `RcloneListing` | `rclone lsjson` failed while probing the destination. |
-| `123` | `RcloneSync` | `rclone sync` returned a non-zero exit code. |
-| `131` | `StatsArchive` | Archive statistics could not be collected (local enumeration or remote listing failure). |
-| `132` | `StatsRcloneLog` | Rclone log statistics could not be collected (missing log or unrecognised format). |
+| `121` | `ConfigFileRead` | Unable to read or parse the `.BT-Backup` file. |
+| `122` | `ConfigFileShow` | Unable to render the parsed `.BT-Backup` file for diagnostic output. |
+| `133` | `DecodePassword` | The rclone config password stored in the `rclone_credentials` file could not be decoded. |
 | `141` | `MailAttachement` | Building the mail attachment (ZIP) failed. |
-| `142` | `MailCredentials` | Loading or decoding the `.BT-Mail-Credentials` password failed. |
-| `143` | `MailSend` | `Send-MailMessage` failed. |
+| `142` | `MailCredentials` | Unable to decode the mail password when preparing to send the report. |
+| `143` | `MailRecipients` | The configured recipient list contains no entries after parsing. |
+| `144` | `MailSend` | Unable to send the mail report. |
+| `201` | `RcloneVersion` | `rclone --version` failed or its output could not be parsed. |
+| `202` | `RcloneListing` | `rclone lsjson` failed or its output could not be parsed. |
+| `203` | `RcloneStorage` | The destination storage layout is invalid: the storage directory, `<backup_name>/`, `current/` or `archive/` could not be found or verified as a directory. |
+| `211` | `RcloneSync` | Unable to run `rclone sync` or it returned a non-zero exit code. |
+| `221` | `StatsArchive` | Archive statistics could not be collected. |
+| `222` | `StatsRcloneLog` | Rclone log statistics could not be collected. |
 
-Additionally, the shared codes `801`–`808` from `BT.Common` may bubble up (`BTCommonCoordinatorLock`, `BTCommonCoordinatorUnlock`, `BTCommonSessionLock`, `BTCommonSessionUnlock`, `BTCommonSessionTempDirCreate`, `BTCommonSessionTempDirRemove`, `BTCommonShutdownStarted`, `BTCommonShutdownPending`).
+Results from [BT.Common](./BT.Common.md#helper-results) can also become the process exit code: `801`–`806` for lock or temporary-directory errors, `811`–`812` for Windows shutdown, and `821`–`824` for invalid structure or values in the parsed configuration.
+
+Code `820` (`ConfigArgumentConflict`) is reserved for an invalid call to the configuration reader, not for invalid TOML content.
 
 ---
 
@@ -258,7 +269,7 @@ Under `-FromPlan`, `BT-Backup` emits the following lines to stdout, one line eac
 | Session log | `<LogPath>/BT-Backup_<backup_name>_<yyyy-MM-dd_HH-mm-ss>_<PID>.log` | Timestamped record of parameter validation, rclone invocation, stats and errors. |
 | Rclone log | `<LogPath>/rclone_<backup_name>_<yyyy-MM-dd_HH-mm-ss>_<PID>.log` | Raw rclone `--log-file` output at `INFO` level; parsed by the script for `(ATDR)` flags. |
 | Archive session folder | `<destination>/<backup_name>/archive/archive_<yyyy-MM-dd_HH-mm-ss>_<PID>/` | Previous versions of files that were changed or removed during this run (created by rclone's `--backup-dir`). |
-| Session lock | `<lock_path>/BT-Backup_<backup_name>.lock` | Kept open for the whole session; contains `PID`, `COMMAND`, `LOG` and is opened with `FileShare.Read` so operators can inspect it. |
+| Session lock | `<lock_path>/BT-Backup.<backup_name>.lock` | Kept open for the whole session; contains `PID`, `COMMAND`, `LOG` and is opened with `FileShare.Read` so operators can inspect it. |
 | Coordinator lock | `<lock_path>/.<lock-directory-name>` | Contains `PID`, `COMMAND`, `LOG`; held only during the startup shutdown check and session lock acquisition, then closed and removed. |
 | Mail attachment (ZIP) | `<session temp dir>/<backup_name>_<yyyy-MM-dd_HH-mm-ss>_<PID>.zip` | Created when `mail_attach_log = true`; deleted with the session temp directory. |
 
@@ -268,7 +279,7 @@ Under `-FromPlan`, `BT-Backup` emits the following lines to stdout, one line eac
 
 | Component | Relationship |
 | --- | --- |
-| [BT.Common](./BT.Common.md) | Provides runtime initialization, logging, startup shutdown checks, coordinator and session locking, session temporary directory management, formatting helpers, and controlled exit. |
+| [BT.Common](./BT.Common.md) | Provides runtime initialization, logging, typed configuration readers (`Read-ConfigValue`), startup shutdown checks, coordinator and session locking, session temporary directory management, formatting helpers, and controlled exit. |
 | PSToml | Parses the `.BT-Backup` TOML file (`ConvertFrom-Toml` / `ConvertTo-Toml`). |
 | rclone | External binary invoked for `--version`, `lsjson` and `sync`. Password injected via `RCLONE_CONFIG_PASS` when `rclone_credentials` is configured. |
 | [BT-Rclone-Config](./BT-Rclone-Config.md) | Owns the `.BT-Rclone-Config` file referenced by `[rclone].rclone_config`. |
@@ -318,6 +329,7 @@ Session log and rclone log are attached as a ZIP when `mail_attach_log = true`.
 - [Setup Guide](./Setup-Guide.md)
 - [Architecture](./Architecture.md)
 - [Components](./Components.md)
+- [BT-Backup Recipes](./BT-Backup-Recipes.md)
 - [BT-Plan](./BT-Plan.md)
 - [BT-Plan-Schedule](./BT-Plan-Schedule.md)
 - [BT.Common](./BT.Common.md)

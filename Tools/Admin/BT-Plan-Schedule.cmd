@@ -3,7 +3,7 @@
 REM -------------------------------
 REM NAME: BT-Plan-Schedule.cmd
 REM AUTHOR: Maciej-Smigielski
-REM VERSION: 26.11.02.0
+REM VERSION: 26.12.28.0
 REM -------------------------------
 
 rem ===== BEGIN: User-customizable settings =====

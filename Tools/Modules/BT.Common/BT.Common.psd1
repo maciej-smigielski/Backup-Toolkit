@@ -12,7 +12,7 @@
 RootModule = 'BT.Common.psm1'
 
 # Version number of this module.
-ModuleVersion = '26.11.02.0'
+ModuleVersion = '26.12.28.0'
 
 # Supported PSEditions
 # CompatiblePSEditions = @()
@@ -89,7 +89,9 @@ FunctionsToExport = @(
     'Show-ConfirmationDialog',
     'Show-SaveFileDialog',
     'Show-OpenFileDialog',
-    'Select-NewOrOpenFile'
+    'Select-NewOrOpenFile',
+    'Read-ConfigValue',
+    'Read-ConfigTableCount'
 )
 
 # Cmdlets to export from this module, for best performance, do not use wildcards and do not delete the entry, use an empty array if there are no cmdlets to export.
@@ -97,7 +99,7 @@ CmdletsToExport = @()
 
 # Variables to export from this module
 VariablesToExport = @(
-    'BTCommonExitDefinitions',
+    'BTExit',
     'BTCommon'
 )
 

@@ -174,6 +174,8 @@ Choose a source and a destination layout. These choices are independent.
       ```
       The remote storage root must contain `<backup_name>\current\` and `<backup_name>\archive\` before running the backup.
 
+For more source and destination settings, including OneDrive, iCloud Drive, iCloud Photos and HTTP servers, see [BT-Backup Recipes](./BT-Backup-Recipes.md).
+
 #### Stage 3: Add other settings
 
 Append only the optional sections needed. This example points to the encrypted rclone configuration created in steps 2 and 3, enables email reports, and sets a shared lock folder:
@@ -195,6 +197,8 @@ lock_path = '%USERPROFILE%\BTRepository\Locks'
 Replace `HOST` and `USER` in the credentials paths with the actual computer name and Windows username used in the credential file names. They must match the computer and user that created the DPAPI-protected files.
 
 The `[rclone]` section can be omitted when using rclone's default configuration. Omit `[mail]` if email reports are not needed; `[runtime]` is optional.
+
+Use a shared `lock_path`, such as `%USERPROFILE%\BTRepository\Locks`, for all backups and plans, and point the [BT-Shutdown](./BT-Shutdown.md) `flag_path` at it. With the default lock folder (the folder of each configuration file), backups still run, but BT-Shutdown cannot see active sessions and may shut down the computer during a backup. Backups started by a plan are still protected if `flag_path` points at the plan's `lock_path`.
 
 ### Validate, preview, and run
 
@@ -284,6 +288,7 @@ A non-zero exit code indicates a problem; see the exit codes in [BT-Backup](./BT
 - [Architecture](./Architecture.md)
 - [Examples guide](../Examples/README.md)
 - [BT-Backup](./BT-Backup.md)
+- [BT-Backup Recipes](./BT-Backup-Recipes.md)
 - [BT-Plan](./BT-Plan.md)
 - [BT-Plan-Schedule](./BT-Plan-Schedule.md)
 - [BT-Rclone-Config](./BT-Rclone-Config.md)

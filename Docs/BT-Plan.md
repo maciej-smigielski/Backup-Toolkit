@@ -37,7 +37,7 @@ The script does **not** implement backup semantics itself — `BT-Backup` still 
 ## Requirements
 
 - Windows PowerShell 5.1
-- `BT.Common` module (`Tools/Modules/BT.Common/BT.Common.psd1`) for logging, locking, session temp folder, and controlled exit
+- `BT.Common` module (`Tools/Modules/BT.Common/BT.Common.psd1`) for logging, locking, session temp folder, configuration readers, and controlled exit
 - `PSToml` module (`Tools/Modules/PSToml/PSToml.psd1`) for parsing the `.BT-Plan` file
 - A valid `.BT-Plan` configuration file (see [Configuration file](#configuration-file))
 - The `BackupData` folder for every referenced Backup must exist and contain the target `<backup_name>.BT-Backup` config
@@ -52,25 +52,26 @@ No network access is required by `BT-Plan` itself; individual `BT-Backup` runs m
 1. Parses command-line parameters, validates that `-ConfigFile` points to an existing `*.BT-Plan` file.
 2. Resolves the log directory (`-LogPath` or `<config-dir>/logs/`) and creates a session log file `BT-Plan_<plan_name>_<yyyy-MM-dd_HH-mm-ss>_<PID>.log`.
 3. Imports the `BT.Common` and `PSToml` modules and initialises `$BTCommon` runtime flags.
-4. Reads and parses the `.BT-Plan` TOML file, validates each section (`bt-plan`, `runtime`, `mail`, `job_defaults`, `jobs`) and each `[[jobs]]` entry.
-5. Resolves the session temp directory (from `runtime.temp_path` or `%TEMP%`) and the lock file path (`<lock_path>/BT-Plan_<plan_name>.lock`).
-6. Optionally loads mail credentials and split the `mail_to` address list.
-7. Validates every job: checks that `backup_data` exists, that the per-Backup `<backup_name>/<backup_name>.BT-Backup` config exists, and that `run_days` has the correct format.
-8. Computes the ISO weekday number (1–7) and marks each job as *scheduled* if its `run_days` contains the current day.
-9. Acquires the coordinator lock (`Open-CoordinatorLockFile`), checks for a pending or ongoing system shutdown (`Test-ShutdownPending`), and acquires the session lock (`Open-SessionLockFile`) only if the check succeeds. Releases the coordinator lock (`Close-CoordinatorLockFile`) before continuing.
-10. For each job whose status is still *NotProcessed*:
+4. Reads and parses the `.BT-Plan` TOML file and reads each key of the sections (`bt-plan`, `runtime`, `mail`, `job_defaults`) and of each `[[jobs]]` entry with the `BT.Common` configuration readers `Read-ConfigValue` and `Read-ConfigTableCount` (type check, default value, required key, empty-string rule; structural errors use codes `821`–`824`). Each value is validated right after it is read, so the first invalid key stops validation.
+5. Uses the `temp_path` key in `[runtime]` (default `%TEMP%`) as the parent folder for a unique session subfolder. The folder must already exist; environment variables are expanded.
+6. Uses the `lock_path` key in `[runtime]` (default: the folder containing the `.BT-Plan` file) for the session and coordinator lock files. The folder must already exist; environment variables are expanded.
+7. Reads `[mail]` settings: splits `mail_to` into recipients and loads `mail_credentials` when configured. Environment variables in the credential path are expanded.
+8. Validates every job: checks that `backup_data` exists, that the per-Backup `<backup_name>/<backup_name>.BT-Backup` config exists, and that `run_days` has the correct format.
+9. Computes the ISO weekday number (1–7) and marks each job as *scheduled* if its `run_days` contains the current day.
+10. Acquires the coordinator lock (`Open-CoordinatorLockFile`), checks for a pending or ongoing system shutdown (`Test-ShutdownPending`), and acquires the session lock (`Open-SessionLockFile`) only if the check succeeds. Releases the coordinator lock (`Close-CoordinatorLockFile`) before continuing.
+11. For each job whose status is still *NotProcessed*:
     - Skips it if it is not scheduled and none of `-RunAll`, `-RunJob`, `-ValidateJobs`, `-DryRun` overrides it.
     - Invokes `BT-Backup.ps1` with `-FromPlan` and, when applicable, `-ValidateOnly`, `-DryRun` or `-NoMail`.
     - Captures stdout / stderr, extracts special *control records* (`@FLAGS@`, `@ATTACHMENT@BTBACKUP@`, `@ATTACHMENT@RCLONE@`, `@BODY@`) that `BT-Backup` prints for the plan.
     - Records the child exit code, final status and the paths of the log files that will be attached to the mail.
-11. Resolves the per-job final statuses into plan-level exit results (e.g. `DefinitionError`, `ExecutionError`, `ExitCodeError`, `ControlRecordError`, `RunJobNotFound`).
-12. Builds the HTML e-mail body (header + summary + per-job table), packages the collected log files into a ZIP in the session temp folder, and sends the mail via `Send-MailMessage` when e-mail is enabled and `-NoMail` was not passed.
-13. Removes the session temp directory and the session lock file.
-14. Exits via `Exit-Pause` with the single or aggregated exit code (see [Exit codes](#exit-codes)).
+12. Resolves the per-job final statuses into plan-level exit results (e.g. `DefinitionError`, `ExecutionError`, `ExitCodeError`, `ControlRecordError`, `RunJobNotFound`).
+13. Builds the HTML e-mail body (header + summary + per-job table), packages the collected log files into a ZIP in the session temp folder, and sends the mail via `Send-MailMessage` when e-mail is enabled and `-NoMail` was not passed.
+14. Removes the session temp directory and the session lock file.
+15. Exits via `Exit-Pause` with the single or aggregated exit code (see [Exit codes](#exit-codes)).
 
 ### Startup safeguards
 
-After plan and job configuration validation, `BT-Plan` checks Windows shutdown events recorded since the last boot via [BT.Common](./BT.Common.md). An ongoing shutdown produces `BTCommonShutdownStarted` (`807`); a shutdown request without a later cancellation produces `BTCommonShutdownPending` (`808`). Either condition prevents session lock acquisition and job execution; reporting and cleanup still follow the normal error path.
+After plan and job configuration validation, `BT-Plan` checks Windows shutdown events recorded since the last boot via [BT.Common](./BT.Common.md). An ongoing shutdown produces `$BTExit.ShutdownStarted` (`811`); a shutdown request without a later cancellation produces `$BTExit.ShutdownPending` (`812`). Either condition prevents session lock acquisition and job execution; reporting and cleanup still follow the normal error path.
 
 The coordinator lock is `<lock_path>/.<lock-directory-name>` (for example, `Locks/.Locks`). It serializes the shutdown check and session lock acquisition for processes using the same lock directory. It is released after this startup sequence, including when the shutdown check or session lock acquisition fails; the separate session lock remains open until session cleanup. Coordinator lock acquisition uses up to 30 attempts with one-second intervals.
 
@@ -84,7 +85,7 @@ The parameter block is a `CmdletBinding()` script param, so PowerShell binding r
 
 ### `-ConfigFile <path>`
 
-**Required.** Path to the `.BT-Plan` configuration file. The extension must be `.BT-Plan` (case-insensitive), the file's base name must match `bt-plan.plan_name` inside the TOML, must not contain spaces or start with a dot.
+**Required.** Path to the `.BT-Plan` configuration file. The extension must be `.BT-Plan` (case-insensitive), the file's base name must match `bt-plan.plan_name` inside the TOML, must not contain spaces or dots.
 
 ### `-LogPath <path>`
 
@@ -128,53 +129,57 @@ Optional switch (inherited from `CmdletBinding()`). Enables `Write-Log` lines fl
 
 `.BT-Plan` is a TOML file. The base name of the file must match `bt-plan.plan_name`. All keys are case-sensitive. String values that contain Windows paths with `\` should be wrapped in single quotes (`'C:\path\to\file'`), since TOML treats `\` inside double-quoted strings as an escape sequence.
 
+Every key is read with the `BT.Common` configuration readers (see [BT.Common](./BT.Common.md)). A section that is not a TOML table (or, for `jobs`, not an array of tables) fails with `821`, a value of the wrong type with `822`, a missing required key with `823`, and an empty or whitespace-only string with `824` — unless the key has **Empty allowed** set to `yes` below. Missing optional sections and keys take the listed defaults; unknown keys are ignored.
+
 By convention, `.BT-Plan` files live in the **BackupPlan** folder of the BackupRepository, together with a shared `logs/` subfolder (see [Glossary](./Glossary.md)).
 
 ### `[bt-plan]`
 
-| Key | Type | Required | Meaning |
-| --- | --- | --- | --- |
-| `plan_name` | string | yes | Name of the plan; must equal the config file base name. |
+Mandatory section.
+
+| Key | Type | Required | Default | Empty allowed | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `plan_name` | string | yes | — | no | Name of the plan; must equal the config file base name. |
 
 ### `[runtime]`
 
 Optional section.
 
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `temp_path` | string | `%TEMP%` | Parent folder for the session temp directory. Environment variables are expanded. |
-| `lock_path` | string | folder of the `.BT-Plan` file | Folder for the session lock `BT-Plan_<plan_name>.lock` and the startup coordinator lock `.<lock-directory-name>`. Processes must use the same folder to share the coordinator lock. |
+| Key | Type | Required | Default | Empty allowed | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `temp_path` | string | no | `%TEMP%` | no | Parent folder for the session temp directory. Environment variables are expanded. Must be an existing directory. |
+| `lock_path` | string | no | folder of the `.BT-Plan` file | no | Must be an existing directory. Folder for the session lock `BT-Plan.<plan_name>.lock` and the startup coordinator lock `.<lock-directory-name>`. Processes must use the same folder to share the coordinator lock. Use the same folder as the BT-Shutdown `flag_path` to block shutdown during a session; see [Setup Guide](./Setup-Guide.md#step-5-create-a-backup). |
 
 ### `[mail]`
 
 Optional section. When `mail_to` and `mail_credentials` are both provided and valid, `BT-Plan` sends an HTML summary at the end.
 
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `mail_to` | string | — | Recipient address, or a list separated by `;`. Empty entries are ignored. |
-| `mail_credentials` | string | — | Path to a `.BT-Mail-Credentials` file (see [BT-Mail-Credentials](./BT-Mail-Credentials.md)). Environment variables are expanded. |
-| `mail_attach_log` | boolean | `false` | When `true`, attach a ZIP containing the plan log and every job's `BT-Backup` and rclone logs. |
+| Key | Type | Required | Default | Empty allowed | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `mail_to` | string | no | `""` | yes | Recipient address, or a list separated by `;`. Empty entries are ignored, but a non-empty value must contain at least one recipient (`143`). Empty disables mail. |
+| `mail_credentials` | string | no | `""` | yes | Path to a `.BT-Mail-Credentials` file (see [BT-Mail-Credentials](./BT-Mail-Credentials.md)). Environment variables are expanded. Empty disables mail. |
+| `mail_attach_log` | boolean | no | `false` | — | When `true`, attach a ZIP containing the plan log and every job's `BT-Backup` and rclone logs. |
 
 ### `[job_defaults]`
 
 Optional section that provides defaults for every `[[jobs]]` entry.
 
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `backup_data` | string | — | Default `BackupData` folder used by jobs that do not set their own. |
-| `run_days` | string | — | Digit string over `1234567` (1 = Monday … 7 = Sunday). A job runs on days whose digit is present. |
-| `skip_mail` | boolean | `false` | Default value of `skip_mail` for each job (passed to `BT-Backup` as `-NoMail`). |
+| Key | Type | Required | Default | Empty allowed | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `backup_data` | string | no | `""` | yes | Default `BackupData` folder used by jobs that do not set their own. With the default `""`, every job must set its own `backup_data`; otherwise the job contributes a definition error (`402`) to the plan result. |
+| `run_days` | string | no | `""` | yes | Digit string over `1234567` (1 = Monday … 7 = Sunday). A job runs on days whose digit is present. With the default `""`, jobs that do not set their own `run_days` are not scheduled for any day. |
+| `skip_mail` | boolean | no | `false` | — | Default value of `skip_mail` for each job (passed to `BT-Backup` as `-NoMail`). With the default `false`, jobs that do not set their own `skip_mail` run `BT-Backup` without `-NoMail`. |
 
 ### `[[jobs]]`
 
 An array-of-tables. Each entry describes one Backup to run.
 
-| Key | Type | Required | Meaning |
-| --- | --- | --- | --- |
-| `backup_name` | string | yes | Name of the Backup; matches `<BackupData>/<backup_name>/<backup_name>.BT-Backup`. |
-| `backup_data` | string | inherited | Overrides `job_defaults.backup_data` for this job. |
-| `run_days` | string | inherited | Overrides `job_defaults.run_days` for this job. |
-| `skip_mail` | boolean | inherited | Overrides `job_defaults.skip_mail` for this job. |
+| Key | Type | Required | Default | Empty allowed | Meaning |
+| --- | --- | --- | --- | --- | --- |
+| `backup_name` | string | no | `""` | yes | Name of the Backup; matches `<BackupData>/<backup_name>/<backup_name>.BT-Backup`. Effectively required: an empty value is a definition error. |
+| `backup_data` | string | no | `job_defaults.backup_data` | yes | Overrides `job_defaults.backup_data` for this job. |
+| `run_days` | string | no | `job_defaults.run_days` | yes | Overrides `job_defaults.run_days` for this job. |
+| `skip_mail` | boolean | no | `job_defaults.skip_mail` | — | Overrides `job_defaults.skip_mail` for this job. |
 
 Environment variables in path values are expanded before existence checks.
 
@@ -201,23 +206,25 @@ The task should run with an account that has access to the plan configuration, b
 | `0` | `Success` | Plan completed successfully. |
 | `1` | `Unhandled` | Unhandled exception in the outer `try/catch`. |
 | `101` | `General` | General validation error (parameters, log directory, config file existence). Log file may not have been created. |
-| `102` | `Param` | Configuration parameter error (`plan_name` mismatch, invalid `temp_path` / `lock_path` / `mail_to` / `mail_credentials`). |
-| `103` | `ParamRead` | Unable to read `.BT-Plan` file. |
-| `104` | `ParamShow` | Unable to render the parsed content of the `.BT-Plan` file (debug output). |
-| `105` | `ParamParse` | `.BT-Plan` content violates the expected schema. |
+| `102` | `Param` | Configuration parameter error (`plan_name` mismatch, invalid `temp_path` / `lock_path`, or failure to load the file specified by `mail_credentials`). |
 | `111` | `Multiple` | More than one error condition occurred in the same run. |
-| `121` | `UnprocessedError` | At least one job stayed in *NotProcessed* state (real backup run). Never raised under `-ValidateOnly`. |
-| `122` | `DefinitionError` | At least one job failed pre-execution validation (missing paths, invalid `run_days`, etc.). |
-| `123` | `ExecutionError` | At least one job could not be executed (exception while invoking `BT-Backup`). |
-| `124` | `ExitCodeError` | At least one job returned a non-zero `BT-Backup` exit code with valid control records. |
-| `125` | `ExitCodeControlError` | Non-zero `BT-Backup` exit code combined with missing / extra control records. |
-| `126` | `ControlRecordError` | `BT-Backup` returned zero, but the control records emitted for the plan are invalid. |
-| `131` | `RunJobNotFound` | `-RunJob <backup_name>` did not match any `[[jobs]]` entry. |
+| `121` | `ConfigFileRead` | Unable to read or parse the `.BT-Plan` file. |
+| `122` | `ConfigFileShow` | Unable to render the parsed `.BT-Plan` file for diagnostic output. |
 | `141` | `MailAttachement` | Building the mail attachment (ZIP) failed. |
-| `142` | `MailCredentials` | Loading or decoding the `.BT-Mail-Credentials` password failed. |
-| `143` | `MailSend` | `Send-MailMessage` failed. |
+| `142` | `MailCredentials` | Unable to decode the mail password when preparing to send the report. |
+| `143` | `MailRecipients` | The configured recipient list contains no entries after parsing. |
+| `144` | `MailSend` | Unable to send the mail report. |
+| `401` | `UnprocessedError` | At least one job stayed in *NotProcessed* state. Never raised under `-ValidateOnly`. |
+| `402` | `DefinitionError` | At least one job failed pre-execution validation (missing paths, invalid `run_days`, etc.). |
+| `403` | `ExecutionError` | At least one job could not be executed (exception while invoking `BT-Backup`). |
+| `404` | `ExitCodeError` | At least one job returned a non-zero `BT-Backup` exit code with valid control records. |
+| `405` | `ExitCodeControlError` | At least one job returned a non-zero `BT-Backup` exit code with invalid control records. |
+| `406` | `ControlRecordError` | At least one job returned zero, but its control records were invalid. |
+| `411` | `RunJobNotFound` | `-RunJob <backup_name>` did not match any `[[jobs]]` entry. |
 
-Additionally, the shared codes `801`–`808` from `BT.Common` may bubble up (`BTCommonCoordinatorLock`, `BTCommonCoordinatorUnlock`, `BTCommonSessionLock`, `BTCommonSessionUnlock`, `BTCommonSessionTempDirCreate`, `BTCommonSessionTempDirRemove`, `BTCommonShutdownStarted`, `BTCommonShutdownPending`).
+Results from [BT.Common](./BT.Common.md#helper-results) can also become the process exit code: `801`–`806` for lock or temporary-directory errors, `811`–`812` for Windows shutdown, and `821`–`824` for invalid structure or values in the parsed configuration, including `[[jobs]]`.
+
+Code `820` (`ConfigArgumentConflict`) is reserved for an invalid call to the configuration reader, not for invalid TOML content.
 
 ---
 
@@ -241,7 +248,7 @@ For internal reporting each job has a *final status* that ends up in the mail su
 | Component | Relationship |
 | --- | --- |
 | [BT-Backup](./BT-Backup.md) | Executed once per job, with `-FromPlan` and the relevant switches. Its control records (`@FLAGS@`, `@ATTACHMENT@BTBACKUP@`, `@ATTACHMENT@RCLONE@`, `@BODY@`) feed the mail summary. |
-| [BT.Common](./BT.Common.md) | Provides runtime initialization, logging, startup shutdown checks, coordinator and session locking, session temporary directory management, formatting helpers, and controlled exit. |
+| [BT.Common](./BT.Common.md) | Provides runtime initialization, logging, typed configuration readers (`Read-ConfigValue`, `Read-ConfigTableCount`), startup shutdown checks, coordinator and session locking, session temporary directory management, formatting helpers, and controlled exit. |
 | PSToml | Parses the `.BT-Plan` TOML file (`ConvertFrom-Toml` / `ConvertTo-Toml`). |
 | [BT-Plan-Schedule](./BT-Plan-Schedule.md) | Registers a Windows scheduled task that launches `BT-Plan.ps1` directly through `powershell.exe` with the configured `.BT-Plan` file and `--NoPause`. |
 | [BT-Mail-Credentials](./BT-Mail-Credentials.md) | Source of the DPAPI-protected credentials referenced by `mail.mail_credentials`. |
@@ -278,6 +285,7 @@ Each job's session log and rclone log are attached as ZIPs when the correspondin
 - [Architecture](./Architecture.md)
 - [Components](./Components.md)
 - [BT-Backup](./BT-Backup.md)
+- [BT-Backup Recipes](./BT-Backup-Recipes.md)
 - [BT-Plan-Schedule](./BT-Plan-Schedule.md)
 - [BT.Common](./BT.Common.md)
 - [BT-Mail-Credentials](./BT-Mail-Credentials.md)

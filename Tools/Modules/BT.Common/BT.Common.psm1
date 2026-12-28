@@ -2,15 +2,48 @@
 Set-StrictMode -Version Latest
 
 # Definicje kodów wyjścia i odpowiadających im komunikatów błędów modułu BT.Common
-$BTCommonExitDefinitions = @{
-    BTCommonCoordinatorLock = @{ Code = 801; Message = "Coordinator lock process failed" }
-    BTCommonCoordinatorUnlock = @{ Code = 802; Message = "Coordinator unlock process failed" }
-    BTCommonSessionLock = @{ Code = 803; Message = "Session lock process failed" }
-    BTCommonSessionUnlock = @{ Code = 804; Message = "Session unlock process failed" }
-    BTCommonSessionTempDirCreate = @{ Code = 805; Message = "Temporary directory creation failed" }
-    BTCommonSessionTempDirRemove = @{ Code = 806; Message = " Temporary directory cleanup failed" }
-    BTCommonShutdownStarted = @{ Code = 807; Message = "Operating system is shutting down" }
-    BTCommonShutdownPending = @{ Code = 808; Message = "Operating system shutdown is pending" }
+$BTExit = @{
+    # 0-199: kody wspólne dla skryptów Toolkitu, definiowane w BT.Common
+    Success = @{ Code = 0; Message = "Completed successfully" }                         # Zakończono pomyślnie
+    Unhandled = @{ Code = 1; Message = "Unhandled exception" }                          # Nieobsłużony wyjątek, proces zatrzymany, w write-error w bloku catch skryptu wartość Code i Message wpisane jawnie
+    #
+    General = @{ Code = 101; Message = "General error, process stopped" }               # Ogólny błąd, proces zatrzymany
+    Param = @{ Code = 102; Message = "Configuration parameter error, process failed" }
+    #
+    Multiple = @{ Code = 111; Message = "Multiple execution errors" }
+    #
+    ConfigFileRead = @{ Code = 121; Message = "Unable to read config file, process failed" }
+    ConfigFileShow = @{ Code = 122; Message = "Unable to show content of config file, process failed" }
+    #
+    CredentialsFileRead = @{ Code = 131; Message = "Credentials file read error" }      # Błąd odczytu pliku poświadczeń (XML)
+    CredentialsFileWrite = @{ Code = 132; Message = "Credentials file write error" }    # Błąd zapisu pliku poświadczeń (XML)
+    DecodePassword = @{ Code = 133; Message = "Failed to decode password" }             # Błąd dekodowania hasła
+    EmptyPassword = @{ Code = 134; Message = "Password is empty" }                      # Hasło jest puste
+    #
+    MailAttachement = @{ Code = 141; Message = "Mail attachement preparation failed" }
+    MailCredentials = @{ Code = 142; Message = "Mail credentials failed" }
+    MailRecipients = @{ Code = 143; Message = "No valid mail recipients" }              # Brak poprawnych adresatów
+    MailSend = @{ Code = 144; Message = "Send mail failed" }
+    # 200-249: zarezerwowane dla BT-Backup, kody definiowane lokalnie w skrypcie
+    # 400-449: zarezerwowane dla BT-Plan, kody definiowane lokalnie w skrypcie
+    # 600-649: zarezerwowane dla skryptów pomocniczych, kody definiowane lokalnie w skrypcie
+    #   600-609: BT-Rclone-Config
+    # 800-899: kody wewnętrzne modułu BT.Common
+    CoordinatorLock = @{ Code = 801; Message = "Coordinator lock process failed" }
+    CoordinatorUnlock = @{ Code = 802; Message = "Coordinator unlock process failed" }
+    SessionLock = @{ Code = 803; Message = "Session lock process failed" }
+    SessionUnlock = @{ Code = 804; Message = "Session unlock process failed" }
+    SessionTempDirCreate = @{ Code = 805; Message = "Temporary directory creation failed" }
+    SessionTempDirRemove = @{ Code = 806; Message = "Temporary directory cleanup failed" }
+    #
+    ShutdownStarted = @{ Code = 811; Message = "Operating system is shutting down" }
+    ShutdownPending = @{ Code = 812; Message = "Operating system shutdown is pending" }
+    #
+    ConfigArgumentConflict = @{ Code = 820; Message = "Invalid parameter combination for reading configuration" }
+    ConfigTableType = @{ Code = 821; Message = "Configuration table has invalid type" }
+    ConfigElementType = @{ Code = 822; Message = "Configuration element has invalid type" }
+    ConfigElementMissing = @{ Code = 823; Message = "Configuration element is required but missing" }
+    ConfigElementEmpty = @{ Code = 824; Message = "Configuration element is an empty or whitespace-only string" }
 }
 
 # Zmienne wewnętrzne modułu BT.Common
@@ -238,7 +271,7 @@ function Test-ShutdownPending {
         Select-Object -First 1
 
     if ($null -ne $shutdownStarted) {
-        $ExitResult_local=$BTCommonExitDefinitions.BTCommonShutdownStarted
+        $ExitResult_local=$BTExit.ShutdownStarted
         Write-LogError -LogMessage ('Test-ShutdownPending: Found event 13; TimeCreated: {0:yyyy-MM-dd HH:mm:ss}; RecordId: {1}; Operating system is shutting down' -f $shutdownStarted.TimeCreated, $shutdownStarted.RecordId) -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
@@ -264,7 +297,7 @@ function Test-ShutdownPending {
         return $null
     }
 
-    $ExitResult_local=$BTCommonExitDefinitions.BTCommonShutdownPending
+    $ExitResult_local=$BTExit.ShutdownPending
     Write-LogError -LogMessage ('Test-ShutdownPending: Found event 1074 and not event 1075 after it; TimeCreated: {0:yyyy-MM-dd HH:mm:ss}; RecordId: {1}; Shutdown pending' -f $lastShutdownRequest.TimeCreated, $lastShutdownRequest.RecordId) -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local `
@@ -279,14 +312,14 @@ function Open-CoordinatorLockFile {
     )
 
     if ([string]::IsNullOrWhiteSpace($($BTCommon.LockDir))) {
-        $ExitResult_local=$BTCommonExitDefinitions.BTCommonCoordinatorLock
+        $ExitResult_local=$BTExit.CoordinatorLock
         Write-LogError -LogMessage ("Open-CoordinatorLockFile: BTCommon.LockDir is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
             -WriteToHost:$true
         return $ExitResult_local
     } elseif ($BTCommon.CoordinatorLockFileHandle) {
-        $ExitResult_local=$BTCommonExitDefinitions.BTCommonCoordinatorLock
+        $ExitResult_local=$BTExit.CoordinatorLock
         Write-LogError -LogMessage ("Open-CoordinatorLockFile: Coordinator lock file already created by this session.") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
@@ -297,7 +330,7 @@ function Open-CoordinatorLockFile {
             $LockDirFullPath = [System.IO.Path]::GetFullPath($BTCommon.LockDir)
             $LockDirParent = [System.IO.Directory]::GetParent($LockDirFullPath)            
             if ([string]::IsNullOrWhiteSpace($LockDirParent)) {
-                $ExitResult_local=$BTCommonExitDefinitions.BTCommonCoordinatorLock
+                $ExitResult_local=$BTExit.CoordinatorLock
                 Write-LogError -LogMessage ("Open-CoordinatorLockFile: Lock directory parent is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
                     -ErrorRecord:$null `
                     -ExitResult:$ExitResult_local `
@@ -307,7 +340,7 @@ function Open-CoordinatorLockFile {
             $LockDirName = Split-Path -Path $LockDirFullPath -Leaf -ErrorAction Stop
             $BTCommon.CoordinatorLockFile = Join-Path -Path $BTCommon.LockDir -ChildPath ('.' + $LockDirName) -ErrorAction Stop
         } catch {
-            $ExitResult_local=$BTCommonExitDefinitions.BTCommonCoordinatorLock
+            $ExitResult_local=$BTExit.CoordinatorLock
             Write-LogError -LogMessage ("Open-CoordinatorLockFile: Unable to determine coordinator lock file path.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -316,10 +349,11 @@ function Open-CoordinatorLockFile {
         }
     }
 
-    $Attempts = 30
+    $CoordinatorLockMaxAttempts = 30
+    $CoordinatorLockRetryDelaySeconds = 1
     $Opened = $false
     $LastErrorRecord = $null
-    for ($Attempt = 1; $Attempt -le $Attempts; $Attempt++) {
+    for ($Attempt = 1; $Attempt -le $CoordinatorLockMaxAttempts; $Attempt++) {
         $CoordinatorLockFileHandle = $null
 
         try {
@@ -346,7 +380,7 @@ function Open-CoordinatorLockFile {
             $Opened = $true
         } catch {
             $LastErrorRecord = $_
-            Write-Log -LogLine ("Open-CoordinatorLockFile: Lock attempt $Attempt/$Attempts failed: $($_.Exception.Message)") -WriteToHost:$false
+            Write-Log -LogLine ("Open-CoordinatorLockFile: Lock attempt $Attempt/$CoordinatorLockMaxAttempts failed: $($_.Exception.Message)") -WriteToHost:$false
         } finally {
             if ((-not $Opened) -and ($null -ne $CoordinatorLockFileHandle)) {
                 $CoordinatorLockFileHandle.Dispose()
@@ -357,14 +391,14 @@ function Open-CoordinatorLockFile {
             break
         }
 
-        if ($Attempt -lt $Attempts) {
-            Start-Sleep -Seconds 1
+        if ($Attempt -lt $CoordinatorLockMaxAttempts) {
+            Start-Sleep -Seconds $CoordinatorLockRetryDelaySeconds
         }
     }
 
     if (-not $Opened) {
-        $ExitResult_local=$BTCommonExitDefinitions.BTCommonCoordinatorLock
-        Write-LogError -LogMessage ("Open-CoordinatorLockFile: Unable to create coordinator lock file >$($BTCommon.CoordinatorLockFile)< after $Attempts attempts.") -CallStackFrame:(Get-PSCallStack)[0] `
+        $ExitResult_local=$BTExit.CoordinatorLock
+        Write-LogError -LogMessage ("Open-CoordinatorLockFile: Unable to create coordinator lock file >$($BTCommon.CoordinatorLockFile)< after $CoordinatorLockMaxAttempts attempts.") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$LastErrorRecord `
             -ExitResult:$ExitResult_local `
             -WriteToHost:$true
@@ -386,7 +420,7 @@ function Close-CoordinatorLockFile {
             $BTCommon.CoordinatorLockFileHandle = $null
             Remove-Item -Path $BTCommon.CoordinatorLockFile -Force -ErrorAction Stop
         } catch {
-            $ExitResult_local=$BTCommonExitDefinitions.BTCommonCoordinatorUnlock
+            $ExitResult_local=$BTExit.CoordinatorUnlock
             Write-LogError -LogMessage ("Close-CoordinatorLockFile: Unable to remove coordinator lock file >$($BTCommon.CoordinatorLockFile)<") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -406,14 +440,14 @@ function Open-SessionLockFile {
     )
 
     if ([string]::IsNullOrWhiteSpace($($BTCommon.SessionLockFile))) {
-        $ExitResult_local=$BTCommonExitDefinitions.BTCommonSessionLock
+        $ExitResult_local=$BTExit.SessionLock
         Write-LogError -LogMessage ("Open-SessionLockFile: BTCommon.SessionLockFile is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
             -WriteToHost:$true
         return $ExitResult_local
     } elseif ($BTCommon.SessionLockFileHandle) {
-        $ExitResult_local=$BTCommonExitDefinitions.BTCommonSessionLock
+        $ExitResult_local=$BTExit.SessionLock
         Write-LogError -LogMessage ("Open-SessionLockFile: Lock file already created by this session.") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
@@ -441,7 +475,7 @@ function Open-SessionLockFile {
 
             $BTCommon.SessionLockFileHandle.Flush()
         } catch {
-            $ExitResult_local=$BTCommonExitDefinitions.BTCommonSessionLock
+            $ExitResult_local=$BTExit.SessionLock
             Write-LogError -LogMessage ("Open-SessionLockFile: Unable to create lock file >$($BTCommon.SessionLockFile)<") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -464,7 +498,7 @@ function Close-SessionLockFile {
             $BTCommon.SessionLockFileHandle = $null
             Remove-Item -Path $BTCommon.SessionLockFile -Force -ErrorAction Stop
         } catch {
-            $ExitResult_local=$BTCommonExitDefinitions.BTCommonSessionUnlock
+            $ExitResult_local=$BTExit.SessionUnlock
             Write-LogError -LogMessage ("Close-SessionLockFile: Unable to remove lock file >$($BTCommon.SessionLockFile)<") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -489,7 +523,7 @@ function Initialize-SessionTemporaryDirectory {
             New-Item -ItemType Directory -Path $BTCommon.ProcessTempDir -ErrorAction Stop | Out-Null
             $BTCommon.ProcessTempDirCreated = $true
         } catch {
-            $ExitResult_local=$BTCommonExitDefinitions.BTCommonSessionTempDirCreate
+            $ExitResult_local=$BTExit.SessionTempDirCreate
             Write-LogError -LogMessage ("Initialize-SessionTemporaryDirectory: Create ProcessTempDir >$($BTCommon.ProcessTempDir)<") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -509,9 +543,10 @@ function Remove-SessionTemporaryDirectory {
 
     if ( $BTCommon.ProcessTempDirCreated ) {
     
-        $Attempts = 20
+        $TempDirCleanupMaxAttempts = 20
+        $TempDirCleanupRetryDelaySeconds = 2
         $Deleted = $false
-        for ($Attempt = 1; $Attempt -le $Attempts; $Attempt++) {
+        for ($Attempt = 1; $Attempt -le $TempDirCleanupMaxAttempts; $Attempt++) {
 
             try {
                 Remove-Item -Path $BTCommon.ProcessTempDir -Recurse -Force -ErrorAction Stop
@@ -521,17 +556,17 @@ function Remove-SessionTemporaryDirectory {
                 break
             }
             catch {
-                Write-Log -LogLine ("Remove-SessionTemporaryDirectory: Cleanup attempt $Attempt/$Attempts failed: $($_.Exception.Message)") -WriteToHost:$false
+                Write-Log -LogLine ("Remove-SessionTemporaryDirectory: Cleanup attempt $Attempt/$TempDirCleanupMaxAttempts failed: $($_.Exception.Message)") -WriteToHost:$false
 
-                if ($Attempt -lt $Attempts) {
-                    Start-Sleep -Seconds 2
+                if ($Attempt -lt $TempDirCleanupMaxAttempts) {
+                    Start-Sleep -Seconds $TempDirCleanupRetryDelaySeconds
                 }
             }
         }
 
         if (-not $Deleted) {
-            $ExitResult_local=$BTCommonExitDefinitions.BTCommonSessionTempDirRemove
-            Write-LogError -LogMessage ("Remove-SessionTemporaryDirectory: Cleanup after $Attempts attempts.") -CallStackFrame:(Get-PSCallStack)[0] `
+            $ExitResult_local=$BTExit.SessionTempDirRemove
+            Write-LogError -LogMessage ("Remove-SessionTemporaryDirectory: Cleanup after $TempDirCleanupMaxAttempts attempts.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -ExitResult:$ExitResult_local `
                 -WriteToHost:$true
@@ -779,6 +814,171 @@ function Select-NewOrOpenFile {
     return $form.Tag
 }
 
+# Odczytuje wartość typu ValueType z klucza KeyName tabeli TableName w obiekcie wczytanym wcześniej z pliku TOML (np. przez ConvertFrom-Toml)
+# i zapisuje ją w zmiennej wskazanej przez [ref]; przy braku tabeli lub klucza używa wartości domyślnej,
+# a z -Required (zamiast -DefaultValue) brak tabeli lub klucza jest błędem.
+# W trybie String bez -AllowEmptyValue wartość klucza (lub domyślna, jeśli brak klucza)
+# nie może być pusta ani składać się wyłącznie z białych znaków.
+# W trybie Integer wartość klucza musi być typu Int64, a wartość domyślna typu Int32 jest przekształcana na Int64.
+# W trybie Float wartość klucza (lub domyślna, jeśli brak klucza) musi być skończoną liczbą typu Double.
+# Zwraca null gdy odczyt się powiódł, w przeciwnym razie kod błędu.
+function Read-ConfigValue {
+    [CmdletBinding(DefaultParameterSetName = 'Default')]
+    param(
+        [Parameter(Mandatory)][ref]$ValueOutput,   # musi wskazywać zmienną, nie właściwość obiektu
+        [Parameter(Mandatory)][ValidateSet('String', 'Boolean', 'Integer', 'Float')][string]$ValueType,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$ConfigFileContent,
+        [Parameter(Mandatory)][string]$TableName,
+        [Parameter(Mandatory)][string]$KeyName,
+        [Parameter(Mandatory, ParameterSetName = 'Default')]
+        [AllowNull()][AllowEmptyString()][object]$DefaultValue,
+        [Parameter(Mandatory, ParameterSetName = 'Required')][switch]$Required,
+        [switch]$AllowEmptyValue = $false
+    )
+
+    # W trybie innym niż String odrzuca -AllowEmptyValue, nawet gdy podano go jako $false.
+    $IsString = $ValueType -eq 'String'
+    if (-not $IsString -and $PSBoundParameters.ContainsKey('AllowEmptyValue')) {
+        $ExitResult_local=$BTExit.ConfigArgumentConflict
+        Write-LogError -LogMessage "-AllowEmptyValue cannot be used with -ValueType $ValueType." -CallStackFrame:(Get-PSCallStack)[0] `
+            -ErrorRecord:$null `
+            -ExitResult:$ExitResult_local `
+            -WriteToHost:$true
+        return $ExitResult_local
+    }
+
+    $KeyMissing = $true
+    $LogSuffix = ''
+
+    # brak tabeli lub klucza oznacza użycie wartości domyślnej albo błąd przy -Required
+    if ($ConfigFileContent.Contains($TableName)) {
+        $TableContent = $ConfigFileContent[$TableName]
+        if ( ($TableContent -is [System.Collections.Specialized.OrderedDictionary]) -eq $false ) {
+            $ActualType = if ($null -eq $TableContent) { 'null' } else { $TableContent.GetType().Name }
+            $ExitResult_local=$BTExit.ConfigTableType
+            Write-LogError -LogMessage "Config [$TableName] must be a table; actual type: $ActualType." -CallStackFrame:(Get-PSCallStack)[0] `
+                -ErrorRecord:$null `
+                -ExitResult:$ExitResult_local `
+                -WriteToHost:$true
+            return $ExitResult_local
+        }
+
+        if ($TableContent.Contains($KeyName)) {
+            $Value = $TableContent[$KeyName]
+            $KeyMissing = $false
+        }
+    }
+
+    if ($KeyMissing) {
+        # o trybie decyduje zestaw parametrów, a nie wartość przełącznika (-Required:$false nie może go wyłączyć)
+        if ($PSCmdlet.ParameterSetName -eq 'Required') {
+            $ExitResult_local=$BTExit.ConfigElementMissing
+            Write-LogError -LogMessage "Config [$TableName] {$KeyName} is required but missing." -CallStackFrame:(Get-PSCallStack)[0] `
+                -ErrorRecord:$null `
+                -ExitResult:$ExitResult_local `
+                -WriteToHost:$true
+            return $ExitResult_local
+        }
+        $Value = $DefaultValue
+        if ($IsString) {
+            $Value = [string]$Value
+        } elseif ($ValueType -eq 'Integer' -and $Value -is [int]) {
+            $Value = [long]$Value
+        }
+    }
+
+    $ExpectedType = $ValueType.ToLowerInvariant()
+    $TypeValid = switch ($ValueType) {
+        'String'  { $Value -is [string] }
+        'Boolean' { $Value -is [bool] }
+        'Integer' { $Value -is [long] }
+        'Float'   {
+            $ExpectedType = 'finite float'
+            ($Value -is [double]) -and -not ([double]::IsNaN($Value) -or [double]::IsInfinity($Value))
+        }
+    }
+    if (-not $TypeValid) {
+        $ActualType = if ($null -eq $Value) { 'null' } else { $Value.GetType().Name }
+        if ($ValueType -eq 'Float' -and $Value -is [double]) {
+            $ActualType = "$ActualType ($Value)"
+        }
+        $ValueSource = if ($KeyMissing) { 'Default for config' } else { 'Config' }
+        $ExitResult_local=$BTExit.ConfigElementType
+        Write-LogError -LogMessage "$ValueSource [$TableName] {$KeyName} must be a $ExpectedType; actual type: $ActualType." -CallStackFrame:(Get-PSCallStack)[0] `
+            -ErrorRecord:$null `
+            -ExitResult:$ExitResult_local `
+            -WriteToHost:$true
+        return $ExitResult_local
+    }
+
+    if ($IsString -and -not $AllowEmptyValue -and [string]::IsNullOrWhiteSpace($Value)) {
+        if ($KeyMissing) { $LogSuffix = ' (Default is also empty)' }
+        $ExitResult_local=$BTExit.ConfigElementEmpty
+        Write-LogError -LogMessage "Config [$TableName] {$KeyName} must not be empty: >$Value<$LogSuffix" -CallStackFrame:(Get-PSCallStack)[0] `
+            -ErrorRecord:$null `
+            -ExitResult:$ExitResult_local `
+            -WriteToHost:$true
+        return $ExitResult_local
+    }
+
+    $ValueOutput.Value = $Value
+    if ($KeyMissing) { $LogSuffix = ' (Default)' }
+    Write-Log -LogLine "Config [$TableName] {$KeyName}: >$Value<$LogSuffix" -WriteToHost:$false
+
+    return $null
+}
+
+# Zlicza rekordy sekcji TableName w obiekcie wczytanym wcześniej z pliku TOML (np. przez ConvertFrom-Toml)
+# i zapisuje wynik przez [ref] w CountOutput.
+# Jeśli sekcja istnieje, musi być tablicą, a każdy jej rekord musi być typu OrderedDictionary.
+# Brak sekcji i pusta tablica dają 0 bez błędu. Przy błędzie ustawia licznik na 0.
+# Zwraca $null przy sukcesie lub definicję błędu.
+function Read-ConfigTableCount {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][ref]$CountOutput,
+        [Parameter(Mandatory)][System.Collections.IDictionary]$ConfigFileContent,
+        [Parameter(Mandatory)][string]$TableName
+    )
+
+    $CountOutput.Value = 0
+    $Count = 0
+    $LogSuffix = ''
+    if ($ConfigFileContent.Contains($TableName)) {
+        $TableContent = $ConfigFileContent[$TableName]
+        if ($TableContent -isnot [array]) {
+            $ActualType = if ($null -eq $TableContent) { 'null' } else { $TableContent.GetType().Name }
+            $ExitResult_local=$BTExit.ConfigTableType
+            Write-LogError -LogMessage "Config [[$TableName]] must be an array of OrderedDictionary records; actual type: $ActualType." -CallStackFrame:(Get-PSCallStack)[0] `
+                -ErrorRecord:$null `
+                -ExitResult:$ExitResult_local `
+                -WriteToHost:$true
+            return $ExitResult_local
+        }
+
+        $Count = $TableContent.Count
+        for ($i = 0; $i -lt $Count; $i++) {
+            $Record = $TableContent[$i]
+            if ($Record -isnot [System.Collections.Specialized.OrderedDictionary]) {
+                $ActualType = if ($null -eq $Record) { 'null' } else { $Record.GetType().Name }
+                $ExitResult_local=$BTExit.ConfigTableType
+                Write-LogError -LogMessage "Config [[$TableName]] record $($i + 1) must be an OrderedDictionary; actual type: $ActualType." -CallStackFrame:(Get-PSCallStack)[0] `
+                    -ErrorRecord:$null `
+                    -ExitResult:$ExitResult_local `
+                    -WriteToHost:$true
+                return $ExitResult_local
+            }
+        }
+    } else {
+        $LogSuffix = ' (Not defined)'
+    }
+
+    $CountOutput.Value = $Count
+    Write-Log -LogLine "Config [[$TableName]] record count: >$Count<$LogSuffix" -WriteToHost:$false
+
+    return $null
+}
+
 # Bez jawnego Export-ModuleMember, zmienna BTCommon nie zostaje wyeksportowana do sesji wywołującej, mimo wpisu w VariablesToExport manifestu
 Export-ModuleMember `
     -Function @(
@@ -801,9 +1001,11 @@ Export-ModuleMember `
         'Show-ConfirmationDialog',
         'Show-SaveFileDialog',
         'Show-OpenFileDialog',
-        'Select-NewOrOpenFile'
+        'Select-NewOrOpenFile',
+        'Read-ConfigValue',
+        'Read-ConfigTableCount'
     ) `
     -Variable @(
-        'BTCommonExitDefinitions',
+        'BTExit',
         'BTCommon'
     )

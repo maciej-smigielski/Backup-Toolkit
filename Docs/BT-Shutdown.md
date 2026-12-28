@@ -107,7 +107,7 @@ mail_prog=<BTPath>\Tools\BT-Mail-Send.cmd
 
 | Key | Type | Description |
 | --- | --- | --- |
-| `flag_path` | folder path | Folder scanned for the presence of `*.flg` and `*.lock` files. If any such file exists, the shutdown is blocked. Leaving the value empty **skips** this check and passes it as `PASSED: skip check`. Typically points at the Backup-Toolkit `Locks/` folder so an in-progress backup or plan prevents shutdown. |
+| `flag_path` | folder path | Folder scanned for the presence of `*.flg` and `*.lock` files. If any such file exists, the shutdown is blocked. Leaving the value empty **skips** this check and passes it as `PASSED: skip check`. Typically points at the Backup-Toolkit `Locks/` folder so an in-progress backup or plan prevents shutdown. Sessions using a different `lock_path` do not block the shutdown. |
 | `mail_to` | string | Recipient list forwarded to `mail_prog`. Multiple addresses can be separated by `;`, as accepted by [BT-Mail-Send](./BT-Mail-Send.md). |
 | `mail_credentials` | file path | Full path to a `BT-Mail-Credentials` file to be used for the notification. |
 | `mail_prog` | file path | Full path to the mail-sending program (usually `Tools/BT-Mail-Send.cmd`). It is invoked as `mail_prog "mail_credentials" "mail_to" "<subject>" "<body>"`. |
@@ -211,5 +211,6 @@ The exit code of `shutdown.exe` itself is written to the log (`Shutdown executee
 - [BT-Mail-Send](./BT-Mail-Send.md)
 - [BT-Mail-Credentials](./BT-Mail-Credentials.md)
 - [BT-Backup](./BT-Backup.md)
+- [BT-Backup Recipes](./BT-Backup-Recipes.md)
 - [BT-Plan](./BT-Plan.md)
 - [Glossary](./Glossary.md)

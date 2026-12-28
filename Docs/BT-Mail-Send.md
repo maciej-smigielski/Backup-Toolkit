@@ -134,16 +134,17 @@ There is **no GUI, no prompt, no confirmation dialog** — the script is designe
 
 ## Exit / Error Handling
 
-Internal exit codes used by the script:
+Process exit codes when launched through the CMD wrapper:
 
 | Code | Meaning |
 | --- | --- |
 | `0` | Completed successfully — the message was accepted by the SMTP server. |
 | `1` | Unhandled exception. |
 | `101` | General error, process stopped (e.g. any of `-ConfigFile`, `-MailTo`, `-Subject` or `-Body` is empty). |
-| `102` | Configuration parameter error, process stopped (e.g. `-MailTo` produced no recipients after parsing, or the credential file cannot be loaded by `Import-Clixml`). |
-| `103` | Mail credentials error, process stopped (the stored password cannot be decrypted — usually because the file was created by a different user or on a different host). |
-| `104` | Mail send error, process stopped (SMTP delivery failed — e.g. authentication rejected, TLS handshake failed, network unreachable). |
+| `131` | `CredentialsFileRead`: unable to load the credential file with `Import-Clixml`. |
+| `133` | `DecodePassword`: unable to decrypt the stored password, for example if the file was created by a different user or on a different host. |
+| `143` | `MailRecipients`: no recipients remain after parsing `-MailTo`. |
+| `144` | `MailSend`: unable to send mail, for example due to an SMTP authentication, TLS or network error. |
 
 Handled failures are formatted by `BT.Common`'s `Write-LogError`, written to the host, and returned with the documented exit code. They are not emitted to the PowerShell error stream. Unexpected exceptions reach the top-level handler below and are emitted with `Write-Error`.
 
@@ -153,7 +154,7 @@ The entire script body is wrapped in a top-level `try` / `catch` block. Any exce
 Error: (1)[<script>:<line>/<caller>:<line>] Unhandled exception: <message>
 ```
 
-Because it is written with `Write-Error`, PowerShell signals the failure on the error stream and sets `$LASTEXITCODE` / `%ERRORLEVEL%` to `1`. This is the fallback path for unexpected runtime errors that are not covered by the dedicated exit codes above; reaching this handler immediately terminates script execution.
+Because the script sets `$ErrorActionPreference = 'Stop'`, this `Write-Error` is terminating. When launched through the CMD wrapper, PowerShell exits with `1` and the wrapper propagates it. This is the fallback path for unexpected runtime errors not covered by the dedicated exit codes above.
 
 ---
 

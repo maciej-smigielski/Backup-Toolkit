@@ -58,5 +58,5 @@ rclone_config = 'Examples\BTRepository\Config\example-rclone.BT-Rclone-Config'
 [runtime]
 # Parent folder for the per-**Session** temp dir and rclone --temp-dir / --cache-dir. Defaults to %TEMP%.
 temp_path = '%USERPROFILE%\AppData\Local\Temp'
-# Folder where the **Session** **Lock** file BT-Backup_<backup_name>.lock is created. Defaults to this **BackupHome**.
+# Folder where the **Session** **Lock** file BT-Backup.<backup_name>.lock is created. Defaults to this **BackupHome**.
 lock_path = 'Examples\BTRepository\Locks'

@@ -17,6 +17,7 @@ This folder contains the user and reference documentation for Backup-Toolkit, a 
 ## Backups and plans
 
 - [BT-Backup](./BT-Backup.md) — configure and run an individual backup.
+- [BT-Backup Recipes](./BT-Backup-Recipes.md) — configuration recipes for common backup sources and destinations.
 - [BT-Plan](./BT-Plan.md) — define and run a plan containing backup jobs.
 - [BT-Plan-Schedule](./BT-Plan-Schedule.md) — schedule plans to run automatically.
 

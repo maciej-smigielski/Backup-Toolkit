@@ -137,7 +137,7 @@ param(
 try {
 
 # Wersja skryptu
-$ScriptVersion = "26.11.02.0"
+$ScriptVersion = "26.12.28.0"
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -191,26 +191,17 @@ try {
 # Inicjalizacja modułu BT.Common
 $null = Initialize-BTCommon -NoPause:$NoPause -DebugMode:$DebugMode
 
-# Definicje kodów wyjścia i odpowiadających im komunikatów błędów
-$ExitDefinitions = @{
-    Success = @{ Code = 0; Message = "Completed successfully" }                         # Zakończono pomyślnie, w podsumowaniu wartość Message wpisane jawnie
-    Unhandled = @{ Code = 1; Message = "Unhandled exception" }                          # Nieobsłużony wyjątek, proces zatrzymany, w write-error wartość Code i Message wpisane jawnie 
-    General = @{ Code = 101; Message = "General validation error, process stopped" }    # Ogólny błąd walidacji, proces zatrzymany, nie powstaje plik log
-    Param = @{ Code = 102; Message = "Configuration parameter error, process failed" }
-    ParamRead = @{ Code = 103; Message = "Unable to read config file, process failed" }
-    ParamShow = @{ Code = 104; Message = "Unable to show content of config file, process failed" }
-    ParamParse = @{ Code = 105; Message = "Unable to parse config file, process failed" }
-    Multiple = @{ Code = 111; Message = "Multiple execution errors" }
-    UnprocessedError = @{ Code = 121; Message = "Backup plan contains unprocessed jobs" }
-    DefinitionError = @{ Code = 122; Message = "Backup plan contains improperly defined jobs" }
-    ExecutionError = @{ Code = 123; Message = "Backup plan contains jobs that could not be executed" }
-    ExitCodeError = @{ Code = 124; Message = "Backup plan completed with failed jobs" }
-    ExitCodeControlError = @{ Code = 125; Message = "Backup plan completed with failed jobs and invalid control records" }
-    ControlRecordError = @{ Code = 126; Message = "Backup plan completed with successful jobs and invalid control records" }    
-    RunJobNotFound = @{ Code = 131; Message = "Specified RunJob not found in backup plan" }
-    MailAttachement = @{ Code = 141; Message = "Mail attachement preparation failed" }
-    MailCredentials = @{ Code = 142; Message = "Mail credentials failed" }
-    MailSend = @{ Code = 143; Message = "Send mail failed" }
+# Definicje lokalnych kodów wyjścia skryptu i odpowiadających im komunikatów błędów, numeracja wspólna z $BTExit (BT.Common)
+# Zakres kodów lokalnych skryptu: 400-449
+$ScriptExit = @{
+    UnprocessedError = @{ Code = 401; Message = "Backup plan contains unprocessed jobs" }
+    DefinitionError = @{ Code = 402; Message = "Backup plan contains improperly defined jobs" }
+    ExecutionError = @{ Code = 403; Message = "Backup plan contains jobs that could not be executed" }
+    ExitCodeError = @{ Code = 404; Message = "Backup plan completed with failed jobs" }
+    ExitCodeControlError = @{ Code = 405; Message = "Backup plan completed with failed jobs and invalid control records" }
+    ControlRecordError = @{ Code = 406; Message = "Backup plan completed with successful jobs and invalid control records" }    
+    #
+    RunJobNotFound = @{ Code = 411; Message = "Specified RunJob not found in backup plan" }
 }
 
 # Zbiór kodów wyjścia i komunikatów błędów
@@ -223,6 +214,8 @@ $default_script_log_prefix = "BT-Plan"              # prefix pliku log skryptu d
 $default_lock_prefix = "BT-Plan"                    # prefix pliku lock dla sesji
 $default_config_extension = "BT-Plan"               # rozszerzenie pliku konfiguracyjnego backup plan
 $default_backup_config_extension = "BT-Backup"      # rozszerzenie pliku konfiguracyjnego backup
+$default_script_log_extension = "log"               # rozszerzenie pliku log skryptu
+$default_lock_extension = "lock"                    # rozszerzenie pliku lock
 
 # Pobranie aktualnej daty i czasu
 $DT = Get-Date
@@ -257,7 +250,7 @@ Write-Log -LogLine ("Arg.Debug: >$($DebugMode)<") -DebugLevel:$true -WriteToHost
 
 # Sprawdzenie parametrów, plik ConfigFile musi być podany i nie może być pusty
 if ([string]::IsNullOrWhiteSpace($ConfigFile)) {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage ("Parameter Arg.ConfigFile is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -269,7 +262,7 @@ if ([string]::IsNullOrWhiteSpace($ConfigFile)) {
 try {
     $ConfigFilePath = Get-Item $ConfigFile -ErrorAction Stop
 } catch {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage ("Check parameter Arg.ConfigFile >$ConfigFile<") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$_ `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -280,7 +273,7 @@ Write-Log -LogLine ("ConfigFilePath: >$ConfigFilePath<") -DebugLevel:$true -Writ
 
 # Sprawdzenie czy podana ścieżka do pliku ConfigFile wskazuje na plik (a nie katalog)
 if ($ConfigFilePath.PSIsContainer) {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage ("Parameter ConfigFilePath >$ConfigFilePath< points to a directory, not a file.") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -319,7 +312,7 @@ Write-Log -LogLine ("ConfigFileInfo.Extension: >$($ConfigFileInfo.Extension)<") 
 
 # Sprawdzenie BaseName, nazwa pliku config bez rozszerzenia, nie moze być pusta
 if ([string]::IsNullOrWhiteSpace($($ConfigFileInfo.BaseName))) {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage ("BaseName in ConfigFilePath >$ConfigFilePath< is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -327,10 +320,10 @@ if ([string]::IsNullOrWhiteSpace($($ConfigFileInfo.BaseName))) {
     Exit-Pause -ExitCode:$($ExitResult_local.Code)
 }
 
-# Sprawdzenie BaseName, nazwa pliku config nie może zawierać spacji ani zaczynać się od kropki
-if (($ConfigFileInfo.BaseName -match ' ') -or ($ConfigFileInfo.BaseName -match '^\.')) {
-    $ExitResult_local=$ExitDefinitions.General
-    Write-LogError -LogMessage ("BaseName in ConfigFilePath >$ConfigFilePath< cannot contain spaces or start with a dot.") -CallStackFrame:(Get-PSCallStack)[0] `
+# Sprawdzenie BaseName, nazwa pliku config nie może zawierać spacji ani kropek
+if (($ConfigFileInfo.BaseName -match ' ') -or ($ConfigFileInfo.BaseName -match '\.')) {
+    $ExitResult_local=$BTExit.General
+    Write-LogError -LogMessage ("BaseName in ConfigFilePath >$ConfigFilePath< cannot contain spaces or dots.") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
         -WriteToHost:$true
@@ -340,7 +333,7 @@ if (($ConfigFileInfo.BaseName -match ' ') -or ($ConfigFileInfo.BaseName -match '
 # Sprawdzenie rozszerzenia, musi być równa nazwie skryptu $default_config_extension
 # porównanie w wersji uppercase, aby zaakceptować różne wielkości liter
 if ($($ConfigFileInfo.Extension).ToUpperInvariant() -ne (("."+$($default_config_extension)).ToUpperInvariant())) {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage ("Extension in ConfigFilePath >$ConfigFilePath< must be >.$($default_config_extension)<.") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -354,7 +347,7 @@ if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
     try {
         $BTCommon.LogDir = Get-Item $LogPath -ErrorAction Stop
     } catch {
-        $ExitResult_local=$ExitDefinitions.General
+        $ExitResult_local=$BTExit.General
         Write-LogError -LogMessage ("Check parameter Arg.LogPath >$LogPath<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -366,7 +359,7 @@ if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
     try {
         $BTCommon.LogDir = Get-Item (Join-Path -Path $($ConfigFileInfo.HomeDir) -ChildPath $default_log_dir) -ErrorAction Stop
     } catch {
-        $ExitResult_local=$ExitDefinitions.General
+        $ExitResult_local=$BTExit.General
         Write-LogError -LogMessage ("Check $default_log_dir directory") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -377,7 +370,7 @@ if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
 
 # Sprawdzenie czy podana ścieżka do katalogu log wskazuje na katalog (a nie plik)
 if (-not $BTCommon.LogDir.PSIsContainer) {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage ("Parameter BTCommon.LogDir >$($BTCommon.LogDir)< points to a file, not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -387,9 +380,9 @@ if (-not $BTCommon.LogDir.PSIsContainer) {
 
 # Tworzy plik log skryptu
 try {
-    $BTCommon.LogFile = New-Item -Path (Join-Path -Path $BTCommon.LogDir -ErrorAction Stop -ChildPath ($default_script_log_prefix+"_"+$($ConfigFileInfo.BaseName)+"_$DTSTR"+"_$PID"+".log")) -ItemType File -ErrorAction Stop
+    $BTCommon.LogFile = New-Item -Path (Join-Path -Path $BTCommon.LogDir -ErrorAction Stop -ChildPath ($default_script_log_prefix+"_"+$($ConfigFileInfo.BaseName)+"_$DTSTR"+"_$PID"+"."+$default_script_log_extension)) -ItemType File -ErrorAction Stop
 } catch {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage ("Create BTCommon.LogFile") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$_ `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -409,6 +402,7 @@ $MailConfig = [PSCustomObject]@{
 }
 
 # Definicje kodów statusów jobów
+$JobStatus_NotLoaded = -2
 $JobStatus_NotProcessed = -1
 $JobStatus_Success = 0
 $JobStatus_Skipped = 1
@@ -420,6 +414,7 @@ $JobStatus_Failed_Success_ControlRecord = 6
 
 # Teksty statusów jobów, używane do wyświetlania końcowego statusu joba
 $JobStatusTexts = @{
+    $JobStatus_NotLoaded = "Not Loaded"
     $JobStatus_NotProcessed = "Not Processed"
     $JobStatus_Success = "Success"
     $JobStatus_Skipped = "Skipped"
@@ -430,19 +425,14 @@ $JobStatusTexts = @{
     $JobStatus_Failed_Success_ControlRecord = "Failed (Successful Exit Code, Invalid Control Record)"
 }
 
-# Parametry backup planu
-$ConfigFileParameters = [PSCustomObject]@{
+# Podstawowa konfiguracja backup planu z pliku .BT-Plan (plan_name)
+$PlanCoreConfig = [PSCustomObject]@{
     plan_name = [string]$null                   # nazwa planu backupu, musi istnieć i być stringiem
-    #
-    temp_path = [string]$null                   # katalog tymczasowy, jeżeli istnieje, musi być stringiem
-    temp_path_expanded = [string]$null          # katalog tymczasowy z rozwiniętymi zmiennymi środowiskowymi
-    lock_path = [string]$null                   # katalog gdzie tworzony jest plik blokady, jeżeli istnieje, musi być stringiem
-    lock_path_expanded = [string]$null          # katalog gdzie tworzony jest plik blokady z rozwiniętymi zmiennymi środowiskowymi
-    #
-    mail_to = [string]$null                     # adres wysyłki mail, jeżeli istnieje, musi być stringiem
-    mail_credentials = [string]$null            # plik z danymi uwierzytelniającymi mail, jeżeli istnieje, musi być stringiem
-    mail_credentials_expanded = [string]$null   # plik z danymi uwierzytelniającymi mail z rozwiniętymi zmiennymi środowiskowymi
-    mail_attach_log = [boolean]$false           # czy dołączać log do maila, jeżeli istnieje, musi być booleanem
+}
+
+# Konfiguracja wspólna sesji backupu
+$SessionConfig = [PSCustomObject]@{
+    ConfigFileContent = $null                   # zawartość pliku ConfigFile wczytana z TOML w ProcessParamOrIssue
     #
     job_defaults = [PSCustomObject]@{           # domyślne ustawienia dla wszystkich jobs w planie
         backup_data = [string]$null             # domyślny katalog backup_data dla jobs
@@ -455,7 +445,7 @@ $ConfigFileParameters = [PSCustomObject]@{
 }
 
 # Pusty obiekt z parametrami domyślnymi dla jobs, używany do inicjalizacji nowych jobs
-$ConfigFileParameters_jobs_empty = [PSCustomObject]@{
+$SessionConfig_jobs_empty = [PSCustomObject]@{
     backup_name = [string]$null                 # nazwa backupu
     backup_data = [string]$null                 # katalog backup_data, wartość domyślna pobierana z job_defaults
     backup_data_expanded = [string]$null        # katalog backup_data po rozwinięciu zmiennych środowiskowych
@@ -467,7 +457,7 @@ $ConfigFileParameters_jobs_empty = [PSCustomObject]@{
     JobReady = $false                           # czy backup jest gotowy do uruchomienia, ustawiane po walidacji
     JobScheduled = $false                       # czy backup jest zaplanowany na dzisiaj (dany dzień tygodnia), ustawiane po walidacji
     #
-    JobFinalStatus = $JobStatus_NotProcessed    # końcowy status joba, może przyjmować wartości z $JobStatusTexts
+    JobFinalStatus = $JobStatus_NotLoaded       # końcowy status joba, może przyjmować wartości z $JobStatusTexts, NotProcessed po wczytaniu z pliku konfiguracyjnego
     JobExitCode = $null                         # kod wyjścia BT-Backupu
     JobMailBody = @{}                           # zawiera treść maila do wysłania, ustawiane przez output BT-Backup, odczytana z control records
     JobSummaryFlags = ""                        # flagi podsumowujące stan wykonania backup BT-Backup, odczytane z control records
@@ -503,9 +493,9 @@ function ProcessParamOrIssue {
 
     # Wczytuje parametry konfiguracyjne z pliku ConfigFile w formacie TOML
     try {
-        $ConfigFileContent = ConvertFrom-Toml (Get-Content -Encoding UTF8 $ConfigFilePath -Raw)
+        $SessionConfig.ConfigFileContent = ConvertFrom-Toml (Get-Content -Encoding UTF8 $ConfigFilePath -Raw)
     } catch {
-        $ExitResult_local=$ExitDefinitions.ParamRead
+        $ExitResult_local=$BTExit.ConfigFileRead
         Write-LogError -LogMessage ("Read content ConfigFilePath >$ConfigFilePath<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local `
@@ -516,7 +506,7 @@ function ProcessParamOrIssue {
     # Wyświetla zawartość odczytanego pliku ConfigFile w formacie TOML
     $TomlCount = 0
     try {
-        (ConvertTo-Toml -Depth 3 -InputObject $ConfigFileContent) -split "`r?`n" | ForEach-Object {
+        (ConvertTo-Toml -Depth 3 -InputObject $SessionConfig.ConfigFileContent) -split "`r?`n" | ForEach-Object {
             if (-not [string]::IsNullOrWhiteSpace($_)) {
                 Write-Log -LogLine ("ConfigFileContent: $_") -WriteToHost:$false -DebugLevel:$true
                 $TomlCount++
@@ -524,7 +514,7 @@ function ProcessParamOrIssue {
         }
     }
     catch {
-        $ExitResult_local=$ExitDefinitions.ParamShow
+        $ExitResult_local=$BTExit.ConfigFileShow
         Write-LogError -LogMessage ("Show content ConfigFilePath >$ConfigFilePath<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local `
@@ -533,396 +523,97 @@ function ProcessParamOrIssue {
     }
     Write-Log -LogLine ("ConfigFileContent.count: >$TomlCount<") -WriteToHost:$false -DebugLevel:$true
 
-    ### Waliduje ConfigFileContent i ustawia parametry ConfigFileParameters
+    ### Waliduje ConfigFileContent, ustawia parametry PlanCoreConfig, BTCommon oraz SessionConfig
 
-    # Walidacja bt-plan, czy istnieje i jest być OrderedDictionary
-    if ( (-not ($ConfigFileContent.Contains('bt-plan'))) -or
-         ( ($ConfigFileContent['bt-plan'] -is [System.Collections.Specialized.OrderedDictionary]) -eq $false ) ) {
-        # ConfigFileParameters.bt-plan: does not exist
-        # ConfigFileParameters.bt-plan: exists and is of valid type
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.bt-plan must exists and be an OrderedDictionary.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
+    # bt-plan.plan_name, musi istnieć, być stringiem i nie może być pusty
+    $PlanName = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$PlanName) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'bt-plan' -KeyName 'plan_name' -Required)) {
+        return $rc
     }
+    $PlanCoreConfig.plan_name = $PlanName
 
-    # Walidacja bt-plan.plan_name, musi istniec i być stringiem
-    if ( ($ConfigFileContent['bt-plan'].Contains('plan_name')) -and ($ConfigFileContent['bt-plan']['plan_name'] -is [string]) ) {
-        $ConfigFileParameters.plan_name = $ConfigFileContent['bt-plan'].plan_name
-        Write-Log -LogLine ("ConfigFileParameters.plan_name: >"+$ConfigFileParameters.plan_name+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.bt-plan.plan_name must exists and be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja runtime, jeżeli istnieje to musi być OrderedDictionary
-    if ($ConfigFileContent.Contains('runtime')) {
-        # ConfigFileParameters.runtime: exist
-        if ( ($ConfigFileContent['runtime'] -is [System.Collections.Specialized.OrderedDictionary]) -eq $false ) {
-            # ConfigFileParameters.runtime: exists and is of valid type
-            $ExitResult_local=$ExitDefinitions.ParamParse
-            Write-LogError -LogMessage ("ConfigFileContent.runtime if it exists must be an OrderedDictionary.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
-    }
-
-    # Walidacja runtime.temp_path, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('runtime'))) -or (-not ($ConfigFileContent['runtime'].Contains('temp_path'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.temp_path: >"+$ConfigFileParameters.temp_path+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['runtime']['temp_path'] -is [string]) ) {
-        $ConfigFileParameters.temp_path = $ConfigFileContent['runtime'].temp_path
-        Write-Log -LogLine ("ConfigFileParameters.temp_path: >"+$ConfigFileParameters.temp_path+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.runtime.temp_path if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja runtime.lock_path, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('runtime'))) -or (-not ($ConfigFileContent['runtime'].Contains('lock_path'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.lock_path: >"+$ConfigFileParameters.lock_path+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['runtime']['lock_path'] -is [string]) ) {
-        $ConfigFileParameters.lock_path = $ConfigFileContent['runtime'].lock_path
-        Write-Log -LogLine ("ConfigFileParameters.lock_path: >"+$ConfigFileParameters.lock_path+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.runtime.lock_path if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja mail, jeżeli istnieje to musi być OrderedDictionary
-    if ($ConfigFileContent.Contains('mail')) {
-        # ConfigFileParameters.mail: exist
-        if ( ($ConfigFileContent['mail'] -is [System.Collections.Specialized.OrderedDictionary]) -eq $false ) {
-            # ConfigFileParameters.mail: exists and is of valid type
-            $ExitResult_local=$ExitDefinitions.ParamParse
-            Write-LogError -LogMessage ("ConfigFileContent.mail if it exists must be an OrderedDictionary.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
-    }
-
-    # Walidacja mail.mail_to, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('mail'))) -or (-not ($ConfigFileContent['mail'].Contains('mail_to'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.mail_to: >"+$ConfigFileParameters.mail_to+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['mail']['mail_to'] -is [string]) ) {
-        $ConfigFileParameters.mail_to = $ConfigFileContent['mail'].mail_to
-        Write-Log -LogLine ("ConfigFileParameters.mail_to: >"+$ConfigFileParameters.mail_to+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.mail.mail_to if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja mail.mail_credentials, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('mail'))) -or (-not ($ConfigFileContent['mail'].Contains('mail_credentials'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.mail_credentials: >"+$ConfigFileParameters.mail_credentials+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['mail']['mail_credentials'] -is [string]) ) {
-        $ConfigFileParameters.mail_credentials = $ConfigFileContent['mail'].mail_credentials
-        Write-Log -LogLine ("ConfigFileParameters.mail_credentials: >"+$ConfigFileParameters.mail_credentials+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.mail.mail_credentials if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja mail.mail_attach_log, jeżeli istnieje, musi być booleanem
-    if ( (-not ($ConfigFileContent.Contains('mail'))) -or (-not ($ConfigFileContent['mail'].Contains('mail_attach_log'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.mail_attach_log: >"+$ConfigFileParameters.mail_attach_log+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['mail']['mail_attach_log'] -is [boolean]) ) {
-        $ConfigFileParameters.mail_attach_log = $ConfigFileContent['mail'].mail_attach_log
-        Write-Log -LogLine ("ConfigFileParameters.mail_attach_log: >"+$ConfigFileParameters.mail_attach_log+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.mail.mail_attach_log if it exists must be a boolean.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja job_defaults, jeżeli istnieje, musi być OrderedDictionary
-    if (-not ($ConfigFileContent.Contains('job_defaults'))) {
-        # ConfigFileParameters.job_defaults: does not exist
-        Write-Log -LogLine ("ConfigFileParameters.job_defaults.backup_data: >"+$ConfigFileParameters.job_defaults.backup_data+"< (Default)") -WriteToHost:$false
-        Write-Log -LogLine ("ConfigFileParameters.job_defaults.run_days: >"+$ConfigFileParameters.job_defaults.run_days+"< (Default)") -WriteToHost:$false
-        Write-Log -LogLine ("ConfigFileParameters.job_defaults.skip_mail: >"+$ConfigFileParameters.job_defaults.skip_mail+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['job_defaults'] -is [System.Collections.Specialized.OrderedDictionary]) ) {
-        # ConfigFileParameters.job_defaults: exists and is of valid type
-        
-        # Walidacja job_defaults.backup_data, jeżeli istnieje, musi być stringiem
-        if (-not (($ConfigFileContent['job_defaults'].Contains('backup_data')))) {
-            Write-Log -LogLine ("ConfigFileParameters.job_defaults.backup_data: >"+$ConfigFileParameters.job_defaults.backup_data+"< (Default)") -WriteToHost:$false
-        } elseif ( ($ConfigFileContent['job_defaults']['backup_data'] -is [string]) ) {
-            $ConfigFileParameters.job_defaults.backup_data = $ConfigFileContent['job_defaults']['backup_data']
-            Write-Log -LogLine ("ConfigFileParameters.job_defaults.backup_data: >"+$ConfigFileParameters.job_defaults.backup_data+"<") -WriteToHost:$false
-        } else {
-            $ExitResult_local=$ExitDefinitions.ParamParse
-            Write-LogError -LogMessage ("ConfigFileContent.job_defaults.backup_data if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
-        
-        # Walidacja job_defaults.run_days, jeżeli istnieje, musi być stringiem
-        if (-not (($ConfigFileContent['job_defaults'].Contains('run_days')))) {
-            Write-Log -LogLine ("ConfigFileParameters.job_defaults.run_days: >"+$ConfigFileParameters.job_defaults.run_days+"< (Default)") -WriteToHost:$false
-        } elseif ( ($ConfigFileContent['job_defaults']['run_days'] -is [string]) ) {
-            $ConfigFileParameters.job_defaults.run_days = $ConfigFileContent['job_defaults']['run_days']
-            Write-Log -LogLine ("ConfigFileParameters.job_defaults.run_days: >"+$ConfigFileParameters.job_defaults.run_days+"<") -WriteToHost:$false
-        } else {
-            $ExitResult_local=$ExitDefinitions.ParamParse
-            Write-LogError -LogMessage ("ConfigFileContent.job_defaults.run_days if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
-        
-        # Walidacja job_defaults.skip_mail, jeżeli istnieje, musi być booleanem
-        if (-not (($ConfigFileContent['job_defaults'].Contains('skip_mail')))) {
-            Write-Log -LogLine ("ConfigFileParameters.job_defaults.skip_mail: >"+$ConfigFileParameters.job_defaults.skip_mail+"< (Default)") -WriteToHost:$false
-        } elseif ( ($ConfigFileContent['job_defaults']['skip_mail'] -is [boolean]) ) {
-            $ConfigFileParameters.job_defaults.skip_mail = $ConfigFileContent['job_defaults']['skip_mail']
-            Write-Log -LogLine ("ConfigFileParameters.job_defaults.skip_mail: >"+$ConfigFileParameters.job_defaults.skip_mail+"<") -WriteToHost:$false
-        } else {
-            $ExitResult_local=$ExitDefinitions.ParamParse
-            Write-LogError -LogMessage ("ConfigFileContent.job_defaults.skip_mail if it exists must be a boolean.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
-
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.job_defaults if it exists must be an OrderedDictionary but is of type >"+($ConfigFileContent['job_defaults'].GetType().Name)+"<") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja sekcji jobs, jeżeli istnieje, musi być tablicą OrderedDictionary
-    if (-not ($ConfigFileContent.Contains('jobs'))) {
-        # ConfigFileParameters.jobs: does not exist
-        Write-Log -LogLine ("ConfigFileParameters.jobs.count: >"+$ConfigFileParameters.jobs.count+"< (No jobs defined)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['jobs'] -is [array]) -and ( -not ( $ConfigFileContent['jobs'] | Where-Object { $_ -isnot [System.Collections.Specialized.OrderedDictionary] } ) ) ) {
-        # tablice w PowerShell są typu Object[]/System.Array, więc trzeba sprawdzić typ każdego elementu z osobna,
-        # nie da się bezpośrednio sprawdzić typu tablicy jako [System.Collections.Specialized.OrderedDictionary[]]
-        # ConfigFileParameters.jobs: exists and is of valid type
-
-        # Iteracja po wszystkich zadaniach w sekcji jobs w ConfigFileContent
-        for ($i = 0; $i -lt $ConfigFileContent['jobs'].count; $i++) {
-            if ( ($ConfigFileContent['jobs'][$i] -is [System.Collections.Specialized.OrderedDictionary]) ) {
-                $ConfigFileParameters.jobs += ,($ConfigFileParameters_jobs_empty.PSObject.Copy())
-                $ConfigFileParameters.jobs[$i].JobMailBody = ($ConfigFileParameters_jobs_empty.JobMailBody.PSObject.Copy())
-                $ConfigFileParameters.jobs[$i].backup_data = [string]$null = $ConfigFileParameters.job_defaults.backup_data
-                $ConfigFileParameters.jobs[$i].run_days = [string]$null = $ConfigFileParameters.job_defaults.run_days
-                $ConfigFileParameters.jobs[$i].skip_mail = [boolean]$false = $ConfigFileParameters.job_defaults.skip_mail
-
-                Write-Log -LogLine ("ConfigFileParameters.jobs["+ $($i+1) +"]") -WriteToHost:$false
-
-                # Walidacja jobs[i].backup_name, jeżeli istnieje, musi być stringiem
-                if (-not (($ConfigFileContent['jobs'][$i].Contains('backup_name')))) {
-                    Write-Log -LogLine ("ConfigFileParameters.jobs["+ $($i+1) +"].backup_name: >"+$ConfigFileParameters.jobs[$i].backup_name+"< (Default)") -WriteToHost:$false
-                } elseif ( ($ConfigFileContent['jobs'][$i]['backup_name'] -is [string]) ) {
-                    $ConfigFileParameters.jobs[$i].backup_name = $($ConfigFileContent['jobs'][$i]['backup_name'])
-                    Write-Log -LogLine ("ConfigFileParameters.jobs["+ $($i+1) +"].backup_name: >"+$ConfigFileParameters.jobs[$i].backup_name+"<") -WriteToHost:$false
-                } else {
-                    $ExitResult_local=$ExitDefinitions.ParamParse
-                    Write-LogError -LogMessage ("ConfigFileContent.jobs["+ $($i+1) +"].backup_name if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-                        -ErrorRecord:$null `
-                        -ExitResult:$ExitResult_local `
-                        -WriteToHost:$true
-                    return $ExitResult_local
-                }
-
-                # Walidacja jobs[i].backup_data, jeżeli istnieje, musi być stringiem
-                if (-not (($ConfigFileContent['jobs'][$i].Contains('backup_data')))) {
-                    Write-Log -LogLine ("ConfigFileParameters.jobs["+ $($i+1) +"].backup_data: >"+$ConfigFileParameters.jobs[$i].backup_data+"< (Default)") -WriteToHost:$false
-                } elseif ( ($ConfigFileContent['jobs'][$i]['backup_data'] -is [string]) ) {
-                    $ConfigFileParameters.jobs[$i].backup_data = $($ConfigFileContent['jobs'][$i]['backup_data'])
-                    Write-Log -LogLine ("ConfigFileParameters.jobs["+ $($i+1) +"].backup_data: >"+$ConfigFileParameters.jobs[$i].backup_data+"<") -WriteToHost:$false
-                } else {
-                    $ExitResult_local=$ExitDefinitions.ParamParse
-                    Write-LogError -LogMessage ("ConfigFileContent.jobs["+ $($i+1) +"].backup_data if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-                        -ErrorRecord:$null `
-                        -ExitResult:$ExitResult_local `
-                        -WriteToHost:$true
-                    return $ExitResult_local
-                }
-
-                # Walidacja jobs[i].run_days, jeżeli istnieje, musi być stringiem
-                if (-not (($ConfigFileContent['jobs'][$i].Contains('run_days')))) {
-                    Write-Log -LogLine ("ConfigFileParameters.jobs["+ $($i+1) +"].run_days: >"+$ConfigFileParameters.jobs[$i].run_days+"< (Default)") -WriteToHost:$false
-                } elseif ( ($ConfigFileContent['jobs'][$i]['run_days'] -is [string]) ) {
-                    $ConfigFileParameters.jobs[$i].run_days = $($ConfigFileContent['jobs'][$i]['run_days'])
-                    Write-Log -LogLine ("ConfigFileParameters.jobs["+ $($i+1) +"].run_days: >"+$ConfigFileParameters.jobs[$i].run_days+"<") -WriteToHost:$false
-                } else {
-                    $ExitResult_local=$ExitDefinitions.ParamParse
-                    Write-LogError -LogMessage ("ConfigFileContent.jobs["+ $($i+1) +"].run_days if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-                        -ErrorRecord:$null `
-                        -ExitResult:$ExitResult_local `
-                        -WriteToHost:$true
-                    return $ExitResult_local
-                }
-
-                # Walidacja jobs[i].skip_mail, jeżeli istnieje, musi być booleanem
-                if (-not (($ConfigFileContent['jobs'][$i].Contains('skip_mail')))) {
-                    Write-Log -LogLine ("ConfigFileParameters.jobs["+ $($i+1) +"].skip_mail: >"+$ConfigFileParameters.jobs[$i].skip_mail+"< (Default)") -WriteToHost:$false
-                } elseif ( ($ConfigFileContent['jobs'][$i]['skip_mail'] -is [boolean]) ) {
-                    $ConfigFileParameters.jobs[$i].skip_mail = $($ConfigFileContent['jobs'][$i]['skip_mail'])
-                    Write-Log -LogLine ("ConfigFileParameters.jobs["+ $($i+1) +"].skip_mail: >"+$ConfigFileParameters.jobs[$i].skip_mail+"<") -WriteToHost:$false
-                } else {
-                    $ExitResult_local=$ExitDefinitions.ParamParse
-                    Write-LogError -LogMessage ("ConfigFileContent.jobs["+ $($i+1) +"].skip_mail if it exists must be a boolean.") -CallStackFrame:(Get-PSCallStack)[0] `
-                        -ErrorRecord:$null `
-                        -ExitResult:$ExitResult_local `
-                        -WriteToHost:$true
-                    return $ExitResult_local
-                }
-
-            } else {
-                $ExitResult_local=$ExitDefinitions.ParamParse
-                Write-LogError -LogMessage ("ConfigFileContent.jobs["+ $($i+1) +"] if it exists must be an OrderedDictionary but is of type >"+($ConfigFileContent['jobs'][$i].GetType().Name)+"<") -CallStackFrame:(Get-PSCallStack)[0] `
-                    -ErrorRecord:$null `
-                    -ExitResult:$ExitResult_local `
-                    -WriteToHost:$true
-                return $ExitResult_local
-            }
-        }
-
-        # Inicjalizacja licznika podsumowania DefinedJobs
-        $SummaryFlags.DefinedJobs = $ConfigFileParameters.jobs.count
-        Write-Log -LogLine ("SummaryFlags.DefinedJobs: >"+$SummaryFlags.DefinedJobs+"<") -WriteToHost:$false
-
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.jobs if it exists must be an OrderedDictionary[] but is of type >"+($ConfigFileContent['jobs'].GetType().Name)+"<") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    ### Waliduje ConfigFileParameters i ustawia parametry BTCommon oraz SessionConfig
-
-    # sprawdza czy plan_name jest podana w pliku konfiguracyjnym
-    if ([string]::IsNullOrWhiteSpace($ConfigFileParameters.plan_name)) {
-        $ExitResult_local=$ExitDefinitions.Param
-        Write-LogError -LogMessage ("ConfigFileParameters.plan_name is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-    
     # sprawdza czy plan_name podana w pliku konfiguracyjnym jest taka sama jak bazowa nazwa pliku konfiguracyjnego
-    if ($ConfigFileParameters.plan_name -ne $($ConfigFileInfo.BaseName)) {
-        $ExitResult_local=$ExitDefinitions.Param
-        Write-LogError -LogMessage ("ConfigFileParameters.plan_name >"+$ConfigFileParameters.plan_name+"< not equal ConfigFileInfo.BaseName >"+$($ConfigFileInfo.BaseName)+"<") -CallStackFrame:(Get-PSCallStack)[0] `
+    if ($PlanCoreConfig.plan_name -ne $($ConfigFileInfo.BaseName)) {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("PlanCoreConfig.plan_name >"+$PlanCoreConfig.plan_name+"< not equal ConfigFileInfo.BaseName >"+$($ConfigFileInfo.BaseName)+"<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
             -WriteToHost:$true
         return $ExitResult_local
     }
 
-    # katalog tymczasowy
+    # katalog tymczasowy temp_path
     $BTCommon.TempDir = ""
-    # jeżeli podane temp_path
-    if (-not ([string]::IsNullOrWhiteSpace($ConfigFileParameters.temp_path))) {
-        # czy istnieje temp_path
-        try {
-            $ConfigFileParameters.temp_path_expanded = [System.Environment]::ExpandEnvironmentVariables($ConfigFileParameters.temp_path)
-            Write-Log -LogLine ("ConfigFileParameters.temp_path_expanded: >"+($ConfigFileParameters.temp_path_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
-            $BTCommon.TempDir = Get-Item $ConfigFileParameters.temp_path_expanded -ErrorAction Stop
-        } catch {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("Check ConfigFileParameters.temp_path_expanded >"+$ConfigFileParameters.temp_path_expanded+"<") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$_ `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
+    $TempPath = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$TempPath) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'runtime' -KeyName 'temp_path' -DefaultValue $env:TEMP)) {
+        return $rc
+    }
 
-        # sprawdza czy temp_path podany w pliku konfiguracyjnym jest katalogiem
-        if (-not $BTCommon.TempDir.PSIsContainer) {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("ConfigFileParameters.temp_path_expanded >"+$ConfigFileParameters.temp_path_expanded+"< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
+    # czy istnieje temp_path ($BTCommon.TempDir)
+    try {
+        $TempPathExpanded = [System.Environment]::ExpandEnvironmentVariables($TempPath)
+        Write-Log -LogLine ("TempPathExpanded: >$TempPathExpanded<") -WriteToHost:$false -DebugLevel:$true
+        $BTCommon.TempDir = Get-Item $TempPathExpanded -ErrorAction Stop
+    } catch {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("Check TempPathExpanded >$TempPathExpanded<") -CallStackFrame:(Get-PSCallStack)[0] `
+            -ErrorRecord:$_ `
+            -ExitResult:$ExitResult_local `
+            -WriteToHost:$true
+        return $ExitResult_local
+    }
 
-    } else {
-        $BTCommon.TempDir = $env:TEMP
+    # sprawdza czy temp_path jest katalogiem ($BTCommon.TempDir)
+    if (-not $BTCommon.TempDir.PSIsContainer) {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("TempPathExpanded >$TempPathExpanded< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
+            -ErrorRecord:$null `
+            -ExitResult:$ExitResult_local `
+            -WriteToHost:$true
+        return $ExitResult_local
     }
     Write-Log -LogLine ("BTCommon.TempDir: >"+($BTCommon.TempDir)+"<") -WriteToHost:$false
 
-    # ścieżka do katalogu lock
+    # ścieżka do katalogu lock_path
     $BTCommon.LockDir = ""
-    # jeżeli podane lock_path
-    if (-not ([string]::IsNullOrWhiteSpace($ConfigFileParameters.lock_path))) {
-        # czy istnieje lock_path
-        try {
-            $ConfigFileParameters.lock_path_expanded = [System.Environment]::ExpandEnvironmentVariables($ConfigFileParameters.lock_path)
-            Write-Log -LogLine ("ConfigFileParameters.lock_path_expanded: >"+($ConfigFileParameters.lock_path_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
-            $BTCommon.LockDir = Get-Item $ConfigFileParameters.lock_path_expanded -ErrorAction Stop
-        } catch {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("Check ConfigFileParameters.lock_path_expanded >"+$ConfigFileParameters.lock_path_expanded+"<") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$_ `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
+    $LockPath = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$LockPath) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'runtime' -KeyName 'lock_path' -DefaultValue $ConfigFileInfo.HomeDir)) {
+        return $rc
+    }
 
-        # sprawdza czy lock_path podany w pliku konfiguracyjnym jest katalogiem
-        if (-not $BTCommon.LockDir.PSIsContainer) {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("ConfigFileParameters.lock_path_expanded >"+$ConfigFileParameters.lock_path_expanded+"< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
+    # czy istnieje lock_path ($BTCommon.LockDir)
+    try {
+        $LockPathExpanded = [System.Environment]::ExpandEnvironmentVariables($LockPath)
+        Write-Log -LogLine ("LockPathExpanded: >$LockPathExpanded<") -WriteToHost:$false -DebugLevel:$true
+        $BTCommon.LockDir = Get-Item $LockPathExpanded -ErrorAction Stop
+    } catch {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("Check LockPathExpanded >$LockPathExpanded<") -CallStackFrame:(Get-PSCallStack)[0] `
+            -ErrorRecord:$_ `
+            -ExitResult:$ExitResult_local `
+            -WriteToHost:$true
+        return $ExitResult_local
+    }
 
-    } else {
-        $BTCommon.LockDir = $($ConfigFileInfo.HomeDir)
+    # sprawdza czy lock_path jest katalogiem ($BTCommon.LockDir)
+    if (-not $BTCommon.LockDir.PSIsContainer) {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("LockPathExpanded >$LockPathExpanded< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
+            -ErrorRecord:$null `
+            -ExitResult:$ExitResult_local `
+            -WriteToHost:$true
+        return $ExitResult_local
     }
     Write-Log -LogLine ("BTCommon.LockDir: >"+($BTCommon.LockDir)+"<") -WriteToHost:$false
 
     # tworzy pełną ścieżkę do pliku lock, sam lock będzie wykonywany później
     try {
-        $BTCommon.SessionLockFile = Join-Path -Path $($BTCommon.LockDir) -ChildPath ("$default_lock_prefix"+"_"+$($ConfigFileInfo.BaseName)+".lock")
+        $BTCommon.SessionLockFile = Join-Path -Path $($BTCommon.LockDir) -ChildPath ("$default_lock_prefix"+"."+$($ConfigFileInfo.BaseName)+"."+$default_lock_extension)
     } catch {
-        $ExitResult_local=$ExitDefinitions.Param
+        $ExitResult_local=$BTExit.Param
         Write-LogError -LogMessage ("Unable to create session lock file name") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local `
@@ -931,11 +622,17 @@ function ProcessParamOrIssue {
     }
     Write-Log -LogLine ("BTCommon.SessionLockFile: >"+($BTCommon.SessionLockFile)+"<") -WriteToHost:$false
 
+    # Walidacja mail.mail_to, jeżeli istnieje, musi być stringiem
+    $MailTo = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$MailTo) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'mail' -KeyName 'mail_to' -DefaultValue '' -AllowEmptyValue)) {
+        return $rc
+    }
     $MailToEnabled=$false
     # sprawdza mail_to
-    if (-not ([string]::IsNullOrWhiteSpace($ConfigFileParameters.mail_to))) {
+    if (-not ([string]::IsNullOrWhiteSpace($MailTo))) {
         # Adresy oddzielone ;
-        $MailConfig.MailTo = $ConfigFileParameters.mail_to -split ';'
+        $MailConfig.MailTo = $MailTo -split ';'
         # Usuwa puste wpisy i zbędne spacje
         $MailConfig.MailTo = $MailConfig.MailTo | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" }
         # Wyświeta adresy
@@ -945,10 +642,10 @@ function ProcessParamOrIssue {
             Write-Log -LogLine ("MailConfig.MailTo: >$Address<") -WriteToHost:$false -DebugLevel:$true
         }
         # Wyświeta liczbę adresów
-        Write-Log -LogLine ("MailConfig.MailTo.Count: >"+$AddressCount+"<") -WriteToHost:$false -DebugLevel:$true
+        Write-Log -LogLine ("MailConfig.MailTo.Count: >"+$AddressCount+"<") -WriteToHost:$false
         if ($AddressCount -eq 0) {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("Check ConfigFileParameters.mail_to, MailTo.Address.Count is zero.") -CallStackFrame:(Get-PSCallStack)[0] `
+            $ExitResult_local=$BTExit.MailRecipients
+            Write-LogError -LogMessage "Config [mail] {mail_to} must contain at least one recipient." -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -ExitResult:$ExitResult_local `
                 -WriteToHost:$true
@@ -958,21 +655,27 @@ function ProcessParamOrIssue {
         $MailToEnabled=$true
     }
 
+    # Walidacja mail.mail_credentials, jeżeli istnieje, musi być stringiem
+    $MailCredentialsPath = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$MailCredentialsPath) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'mail' -KeyName 'mail_credentials' -DefaultValue '' -AllowEmptyValue)) {
+        return $rc
+    }
     $MailCredentialsEnabled=$false
     # sprawdza mail_credentials
-    if (-not ([string]::IsNullOrWhiteSpace($ConfigFileParameters.mail_credentials))) {
+    if (-not ([string]::IsNullOrWhiteSpace($MailCredentialsPath))) {
         try {
-            $ConfigFileParameters.mail_credentials_expanded = [System.Environment]::ExpandEnvironmentVariables($ConfigFileParameters.mail_credentials)
-            Write-Log -LogLine ("ConfigFileParameters.mail_credentials_expanded: >"+($ConfigFileParameters.mail_credentials_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
-            $MailConfig.MailCredentialsFileData = Import-Clixml -Path $ConfigFileParameters.mail_credentials_expanded
+            $MailCredentialsPath = [System.Environment]::ExpandEnvironmentVariables($MailCredentialsPath)
+            $MailConfig.MailCredentialsFileData = Import-Clixml -Path $MailCredentialsPath
         } catch {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("Load ConfigFileParameters.mail_credentials_expanded >$($ConfigFileParameters.mail_credentials_expanded)<") -CallStackFrame:(Get-PSCallStack)[0] `
+            $ExitResult_local=$BTExit.Param
+            Write-LogError -LogMessage ("Load mail credentials file >$MailCredentialsPath<") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
                 -WriteToHost:$true
             return $ExitResult_local
         }
+        Write-Log -LogLine ("MailCredentialsFile: >$MailCredentialsPath<") -WriteToHost:$false
         Write-Log -LogLine ("MailCredentialsData.From: >$($MailConfig.MailCredentialsFileData.From)<") -WriteToHost:$false -DebugLevel:$true
         Write-Log -LogLine ("MailCredentialsData.smtpServer: >$($MailConfig.MailCredentialsFileData.smtpServer)<") -WriteToHost:$false -DebugLevel:$true
         Write-Log -LogLine ("MailCredentialsData.Port: >$($MailConfig.MailCredentialsFileData.Port)<") -WriteToHost:$false -DebugLevel:$true
@@ -987,37 +690,146 @@ function ProcessParamOrIssue {
     }
     Write-Log -LogLine ("MailConfig.SendMail: >"+$MailConfig.SendMail+"<") -WriteToHost:$false
 
-    # jeżeli podane mail_attach_log
-    if ($ConfigFileParameters.mail_attach_log) {
-            $MailConfig.AttachLog = $ConfigFileParameters.mail_attach_log
+    # Walidacja mail.mail_attach_log, jeżeli istnieje, musi być booleanem
+    $MailAttachLog = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$MailAttachLog) -ValueType Boolean `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'mail' -KeyName 'mail_attach_log' -DefaultValue $false)) {
+        return $rc
     }
-        Write-Log -LogLine ("MailConfig.AttachLog: >"+$MailConfig.AttachLog+"<") -WriteToHost:$false
+
+    # ustawia AttachLog
+    $MailConfig.AttachLog = $MailAttachLog
+    Write-Log -LogLine ("MailConfig.AttachLog: >"+$MailConfig.AttachLog+"<") -WriteToHost:$false
 
     return $null    # wyjście z funkcji ProcessParamOrIssue, kod wyjścia $null oznacza brak błędów
 }
 
-# Waliduje konfigurację backup jobs
-function ProcessParamJobs {
+# Wczytuje i waliduje job_defaults oraz jobs z pliku konfiguracyjnego backup planu
+function ProcessParamJobsOrIssue {
+
+    ### Wczytuje job_defaults do SessionConfig
+
+    # Walidacja job_defaults.backup_data, jeżeli istnieje, musi być stringiem
+    $DefaultBackupData = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$DefaultBackupData) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'job_defaults' -KeyName 'backup_data' `
+            -DefaultValue '' -AllowEmptyValue)) {
+        return $rc
+    }
+    $SessionConfig.job_defaults.backup_data = $DefaultBackupData
+
+    # Walidacja job_defaults.run_days, jeżeli istnieje, musi być stringiem
+    $DefaultRunDays = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$DefaultRunDays) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'job_defaults' -KeyName 'run_days' `
+            -DefaultValue '' -AllowEmptyValue)) {
+        return $rc
+    }
+    $SessionConfig.job_defaults.run_days = $DefaultRunDays
+
+    # Walidacja job_defaults.skip_mail, jeżeli istnieje, musi być booleanem
+    $DefaultSkipMail = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$DefaultSkipMail) -ValueType Boolean `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'job_defaults' -KeyName 'skip_mail' `
+            -DefaultValue $false)) {
+        return $rc
+    }
+    $SessionConfig.job_defaults.skip_mail = $DefaultSkipMail
+
+    ### Wczytuje jobs do SessionConfig
+
+    # Walidacja sekcji jobs, jeżeli istnieje, musi być tablicą OrderedDictionary
+    $JobsCount = 0
+    if ($null -ne ($rc = Read-ConfigTableCount -CountOutput ([ref]$JobsCount) `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'jobs')) {
+        return $rc
+    }
+
+    # Tworzy tablicę SessionConfig.jobs z pustymi jobs, kopia JobMailBody, bo PSObject.Copy() jest płytka
+    $SessionConfig.jobs = @(for ($i = 0; $i -lt $JobsCount; $i++) {
+        $Job = $SessionConfig_jobs_empty.PSObject.Copy()
+        $Job.JobMailBody = $SessionConfig_jobs_empty.JobMailBody.PSObject.Copy()
+        $Job
+    })
+
+    # Inicjalizacja licznika podsumowania DefinedJobs, 0 gdy sekcja jobs nie istnieje lub jest pusta
+    $SummaryFlags.DefinedJobs = $SessionConfig.jobs.count
+    Write-Log -LogLine ("SummaryFlags.DefinedJobs: >"+$SummaryFlags.DefinedJobs+"<") -WriteToHost:$false
+
+    # Wczytanie jobs, wartości domyślne pobierane z job_defaults
+    for ($i = 0; $i -lt $SessionConfig.jobs.count; $i++) {
+        # Read-ConfigValue czyta klucz z tabeli, więc rekord jobs[i] jest opakowany jako tabela o nazwie "jobs[i]"
+        $JobTableName = "jobs[$($i+1)]"
+        $JobContent = @{ $JobTableName = $SessionConfig.ConfigFileContent['jobs'][$i] }
+
+        $JobBackupName = $null
+        if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$JobBackupName) -ValueType String `
+                -ConfigFileContent $JobContent -TableName $JobTableName -KeyName 'backup_name' `
+                -DefaultValue '' -AllowEmptyValue)) {
+            return $rc
+        }
+
+        $JobBackupData = $null
+        if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$JobBackupData) -ValueType String `
+                -ConfigFileContent $JobContent -TableName $JobTableName -KeyName 'backup_data' `
+                -DefaultValue $SessionConfig.job_defaults.backup_data -AllowEmptyValue)) {
+            return $rc
+        }
+
+        $JobRunDays = $null
+        if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$JobRunDays) -ValueType String `
+                -ConfigFileContent $JobContent -TableName $JobTableName -KeyName 'run_days' `
+                -DefaultValue $SessionConfig.job_defaults.run_days -AllowEmptyValue)) {
+            return $rc
+        }
+
+        $JobSkipMail = $null
+        if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$JobSkipMail) -ValueType Boolean `
+                -ConfigFileContent $JobContent -TableName $JobTableName -KeyName 'skip_mail' `
+                -DefaultValue $SessionConfig.job_defaults.skip_mail)) {
+            return $rc
+        }
+
+        $SessionConfig.jobs[$i].backup_name = $JobBackupName
+        $SessionConfig.jobs[$i].backup_data = $JobBackupData
+        $SessionConfig.jobs[$i].run_days = $JobRunDays
+        $SessionConfig.jobs[$i].skip_mail = $JobSkipMail
+
+        # job wczytany poprawnie, gotowy do dalszego przetwarzania
+        $SessionConfig.jobs[$i].JobFinalStatus = $JobStatus_NotProcessed
+
+        Write-Log -LogLine ("SessionConfig.jobs[$($i+1)].backup_name: >"+$SessionConfig.jobs[$i].backup_name+"<") -WriteToHost:$false
+        Write-Log -LogLine ("SessionConfig.jobs[$($i+1)].backup_data: >"+$SessionConfig.jobs[$i].backup_data+"<") -WriteToHost:$false
+        Write-Log -LogLine ("SessionConfig.jobs[$($i+1)].run_days: >"+$SessionConfig.jobs[$i].run_days+"<") -WriteToHost:$false
+        Write-Log -LogLine ("SessionConfig.jobs[$($i+1)].skip_mail: >"+$SessionConfig.jobs[$i].skip_mail+"<") -WriteToHost:$false
+    }
+
+    return $null    # wyjście z funkcji ProcessParamJobsOrIssue, kod wyjścia $null oznacza brak błędów
+}
+
+# Waliduje logicznie parametry backup jobs (backup_name, backup_data, plik BT-Backup, run_days)
+# ustawia JobReady i JobScheduled oraz zlicza ReadyJobs i ScheduledJobs
+function ProcessJobsReadiness {
 
     # Obliczanie numeru dnia tygodnia w formacie ISO (1 = poniedziałek, 7 = niedziela)
     $isoWeekDay = [int]$DT.DayOfWeek
     if ($isoWeekDay -eq 0) { $isoWeekDay = 7 }
     Write-Log -LogLine ("ISO week day number: >$isoWeekDay<") -WriteToHost:$false
 
-    # Walidacja jobs, iteracja po wszystkich zadaniach w sekcji jobs w pliku ConfigFileParameters
-    for ($i = 0; $i -lt $ConfigFileParameters.jobs.count; $i++) {
+    # Walidacja jobs, iteracja po wszystkich zadaniach w SessionConfig.jobs
+    for ($i = 0; $i -lt $SessionConfig.jobs.count; $i++) {
 
         # Spradzanie backup_name w backup jobs
-        if ([string]::IsNullOrWhiteSpace($ConfigFileParameters.jobs[$i].backup_name)) {
-            Write-LogError -LogMessage ("ConfigFileParameters.jobs[$($i+1)].backup_name is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
+        if ([string]::IsNullOrWhiteSpace($SessionConfig.jobs[$i].backup_name)) {
+            Write-LogError -LogMessage ("SessionConfig.jobs[$($i+1)].backup_name is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -WriteToHost:$true
             continue
         }
 
         # Spradzanie backup_data w backup jobs
-        if ([string]::IsNullOrWhiteSpace($ConfigFileParameters.jobs[$i].backup_data)) {
-            Write-LogError -LogMessage ("ConfigFileParameters.jobs[$($i+1)].backup_data is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
+        if ([string]::IsNullOrWhiteSpace($SessionConfig.jobs[$i].backup_data)) {
+            Write-LogError -LogMessage ("SessionConfig.jobs[$($i+1)].backup_data is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -WriteToHost:$true
             continue
@@ -1025,20 +837,20 @@ function ProcessParamJobs {
 
         # sprawdza czy backup_data w backup jobs istnieje
         try {
-            $ConfigFileParameters.jobs[$i].backup_data_expanded = [System.Environment]::ExpandEnvironmentVariables($ConfigFileParameters.jobs[$i].backup_data)
-            Write-Log -LogLine ("ConfigFileParameters.jobs[$($i+1)].backup_data_expanded: >"+($ConfigFileParameters.jobs[$i].backup_data_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
-            $ConfigFileParameters.jobs[$i].BackupDataPath = Get-Item $ConfigFileParameters.jobs[$i].backup_data_expanded -ErrorAction Stop
+            $SessionConfig.jobs[$i].backup_data_expanded = [System.Environment]::ExpandEnvironmentVariables($SessionConfig.jobs[$i].backup_data)
+            Write-Log -LogLine ("SessionConfig.jobs[$($i+1)].backup_data_expanded: >"+($SessionConfig.jobs[$i].backup_data_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
+            $SessionConfig.jobs[$i].BackupDataPath = Get-Item $SessionConfig.jobs[$i].backup_data_expanded -ErrorAction Stop
         } catch {
-            Write-LogError -LogMessage ("Check ConfigFileParameters.jobs[$($i+1)].backup_data_expanded >"+$ConfigFileParameters.jobs[$i].backup_data_expanded+"<") -CallStackFrame:(Get-PSCallStack)[0] `
+            Write-LogError -LogMessage ("Check SessionConfig.jobs[$($i+1)].backup_data_expanded >"+$SessionConfig.jobs[$i].backup_data_expanded+"<") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -WriteToHost:$true
             continue
         }
-        Write-Log -LogLine ("ConfigFileParameters.jobs[$($i+1)].BackupDataPath: >"+($ConfigFileParameters.jobs[$i].BackupDataPath)+"<") -WriteToHost:$false
+        Write-Log -LogLine ("SessionConfig.jobs[$($i+1)].BackupDataPath: >"+($SessionConfig.jobs[$i].BackupDataPath)+"<") -WriteToHost:$false
 
         # sprawdza czy backup_data w backup jobs jest katalogiem
-        if (-not $ConfigFileParameters.jobs[$i].BackupDataPath.PSIsContainer) {
-            Write-LogError -LogMessage ("ConfigFileParameters.jobs[$($i+1)].BackupDataPath >"+$ConfigFileParameters.jobs[$i].BackupDataPath+"< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
+        if (-not $SessionConfig.jobs[$i].BackupDataPath.PSIsContainer) {
+            Write-LogError -LogMessage ("SessionConfig.jobs[$($i+1)].BackupDataPath >"+$SessionConfig.jobs[$i].BackupDataPath+"< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -WriteToHost:$true
             continue
@@ -1046,40 +858,40 @@ function ProcessParamJobs {
 
         # sprawdza czy istnieje plik konfiguracyjny BT-Backup
         try {
-            $ConfigFileParameters.jobs[$i].BackupConfigPath = Get-Item (Join-Path (Join-Path $ConfigFileParameters.jobs[$i].BackupDataPath $ConfigFileParameters.jobs[$i].backup_name) $($ConfigFileParameters.jobs[$i].backup_name+"."+$default_backup_config_extension)) -ErrorAction Stop
+            $SessionConfig.jobs[$i].BackupConfigPath = Get-Item (Join-Path (Join-Path $SessionConfig.jobs[$i].BackupDataPath $SessionConfig.jobs[$i].backup_name) $($SessionConfig.jobs[$i].backup_name+"."+$default_backup_config_extension)) -ErrorAction Stop
         } catch {
-            Write-LogError -LogMessage ("Check ConfigFileParameters.jobs[$($i+1)].backup_name >"+$ConfigFileParameters.jobs[$i].backup_name+"<") -CallStackFrame:(Get-PSCallStack)[0] `
+            Write-LogError -LogMessage ("Check SessionConfig.jobs[$($i+1)].backup_name >"+$SessionConfig.jobs[$i].backup_name+"<") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -WriteToHost:$true
             continue
         }
-        Write-Log -LogLine ("ConfigFileParameters.jobs[$($i+1)].BackupConfigPath: >"+($ConfigFileParameters.jobs[$i].BackupConfigPath)+"<") -WriteToHost:$false
+        Write-Log -LogLine ("SessionConfig.jobs[$($i+1)].BackupConfigPath: >"+($SessionConfig.jobs[$i].BackupConfigPath)+"<") -WriteToHost:$false
 
         # sprawdza czy backup_data w backup jobs jest plikiem (a nie katalogiem)
-        if ($ConfigFileParameters.jobs[$i].BackupConfigPath.PSIsContainer) {
-            Write-LogError -LogMessage ("ConfigFileParameters.jobs[$($i+1)].BackupConfigPath >"+$ConfigFileParameters.jobs[$i].BackupConfigPath+"< points to a directory, not a file.") -CallStackFrame:(Get-PSCallStack)[0] `
+        if ($SessionConfig.jobs[$i].BackupConfigPath.PSIsContainer) {
+            Write-LogError -LogMessage ("SessionConfig.jobs[$($i+1)].BackupConfigPath >"+$SessionConfig.jobs[$i].BackupConfigPath+"< points to a directory, not a file.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -WriteToHost:$true
             continue
         }
 
         # sprawdza run_days
-        if (-not ( ($ConfigFileParameters.jobs[$i].run_days -eq "") -or ($ConfigFileParameters.jobs[$i].run_days -match '^(?=.+)1?2?3?4?5?6?7?$') ) ) {
-            Write-LogError -LogMessage ("ConfigFileParameters.jobs[$($i+1)].run_days >"+$ConfigFileParameters.jobs[$i].run_days+"< has invalid format.") -CallStackFrame:(Get-PSCallStack)[0] `
+        if (-not ( ($SessionConfig.jobs[$i].run_days -eq "") -or ($SessionConfig.jobs[$i].run_days -match '^(?=.+)1?2?3?4?5?6?7?$') ) ) {
+            Write-LogError -LogMessage ("SessionConfig.jobs[$($i+1)].run_days >"+$SessionConfig.jobs[$i].run_days+"< has invalid format.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -WriteToHost:$true
             continue
         }
 
         # oznacza, że job przeszedł walidację i jest gotowy do uruchomienia
-        $ConfigFileParameters.jobs[$i].JobReady = $true
-        Write-Log -LogLine ("ConfigFileParameters.jobs[$($i+1)].JobReady: >"+($ConfigFileParameters.jobs[$i].JobReady)+"<") -WriteToHost:$false
+        $SessionConfig.jobs[$i].JobReady = $true
+        Write-Log -LogLine ("SessionConfig.jobs[$($i+1)].JobReady: >"+($SessionConfig.jobs[$i].JobReady)+"<") -WriteToHost:$false
 
         # sprawdza czy backup jest zaplanowany na dany dzień tygodnia
-        if ($ConfigFileParameters.jobs[$i].run_days -match [regex]::Escape($isoWeekDay.ToString())) {
-            $ConfigFileParameters.jobs[$i].JobScheduled = $true
+        if ($SessionConfig.jobs[$i].run_days -match [regex]::Escape($isoWeekDay.ToString())) {
+            $SessionConfig.jobs[$i].JobScheduled = $true
         }
-        Write-Log -LogLine ("ConfigFileParameters.jobs[$($i+1)].JobScheduled: >"+($ConfigFileParameters.jobs[$i].JobScheduled)+"<") -WriteToHost:$false
+        Write-Log -LogLine ("SessionConfig.jobs[$($i+1)].JobScheduled: >"+($SessionConfig.jobs[$i].JobScheduled)+"<") -WriteToHost:$false
 
     }
 
@@ -1087,21 +899,21 @@ function ProcessParamJobs {
     # Ustawia JobFinalStatus dla błędów definicji (JobReady = $false)
     $SummaryFlags.ReadyJobs = 0
     $SummaryFlags.ScheduledJobs = 0
-    # Walidacja jobs, iteracja po wszystkich zadaniach w sekcji jobs w pliku ConfigFileParameters
-    for ($i = 0; $i -lt $ConfigFileParameters.jobs.count; $i++) {
-        if ($ConfigFileParameters.jobs[$i].JobReady) {
+    # Walidacja jobs, iteracja po wszystkich zadaniach w SessionConfig.jobs
+    for ($i = 0; $i -lt $SessionConfig.jobs.count; $i++) {
+        if ($SessionConfig.jobs[$i].JobReady) {
             $SummaryFlags.ReadyJobs += 1
-            if ($ConfigFileParameters.jobs[$i].JobScheduled) {
+            if ($SessionConfig.jobs[$i].JobScheduled) {
                 $SummaryFlags.ScheduledJobs += 1
             }
         } else {
-            $ConfigFileParameters.jobs[$i].JobFinalStatus = $JobStatus_Failed_Definition
+            $SessionConfig.jobs[$i].JobFinalStatus = $JobStatus_Failed_Definition
         }
     }
     Write-Log -LogLine ("SummaryFlags.ReadyJobs: >"+$SummaryFlags.ReadyJobs+"<") -WriteToHost:$false
     Write-Log -LogLine ("SummaryFlags.ScheduledJobs: >"+$SummaryFlags.ScheduledJobs+"<") -WriteToHost:$false
 
-    return $null    # wyjście z funkcji ProcessParamJobs, kod wyjścia $null oznacza brak błędów
+    return $null    # wyjście z funkcji ProcessJobsReadiness, kod wyjścia $null oznacza brak błędów
 }
 
 # Uruchamia bt-backup
@@ -1119,14 +931,14 @@ function ProcessBTBackupOrIssue {
     $BTBackupCommandArgs += "-NonInteractive"
     $BTBackupCommandArgs += "-file"
     $BTBackupCommandArgs += "$PSScriptRoot\BT-Backup.ps1"
-    $BTBackupCommandArgs += "$($ConfigFileParameters.jobs[$JobId].BackupConfigPath)"
+    $BTBackupCommandArgs += "$($SessionConfig.jobs[$JobId].BackupConfigPath)"
     $BTBackupCommandArgs += "-FromPlan"
     if ($ValidateJobs) {
         $BTBackupCommandArgs += "-ValidateOnly"
     } elseif ($DryRun) {
         $BTBackupCommandArgs += "-DryRun"
     }
-    if ($ConfigFileParameters.jobs[$JobId].skip_mail) {
+    if ($SessionConfig.jobs[$JobId].skip_mail) {
         $BTBackupCommandArgs += "-NoMail"
     }
 
@@ -1149,11 +961,11 @@ function ProcessBTBackupOrIssue {
                     Write-Log -LogLine ("Job "+($JobId+1)+": "+"BTBackupOutput is empty") -WriteToHost:$false -DebugLevel:$false
             }
 
-            $ConfigFileParameters.jobs[$JobId].JobFinalStatus = $JobStatus_Failed_Execution
+            $SessionConfig.jobs[$JobId].JobFinalStatus = $JobStatus_Failed_Execution
             Write-LogError -LogMessagePrefix ("Job "+($JobId+1)+": ") -LogMessage ("Execute BT-Backup") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -WriteToHost:$true
-            return $ConfigFileParameters.jobs[$JobId].JobFinalStatus
+            return $SessionConfig.jobs[$JobId].JobFinalStatus
     }
 
     # Flaga wskazująca, czy wystąpił problem z analizą Control Record w outputu BT-Backup
@@ -1189,8 +1001,8 @@ function ProcessBTBackupOrIssue {
                     # Ustawia flagę JobSummaryFlags na podstawie linii z outputu
                     $JobSummaryFlagsCount++
                     $MessageArray = $MessageText -split '@'
-                    $ConfigFileParameters.jobs[$JobId].JobSummaryFlags = $MessageArray[2]
-                    Write-Log -LogLine ("Job "+($JobId+1)+": JobSummaryFlags >"+$($ConfigFileParameters.jobs[$JobId].JobSummaryFlags)+"<") -WriteToHost:$false -DebugLevel:$true
+                    $SessionConfig.jobs[$JobId].JobSummaryFlags = $MessageArray[2]
+                    Write-Log -LogLine ("Job "+($JobId+1)+": JobSummaryFlags >"+$($SessionConfig.jobs[$JobId].JobSummaryFlags)+"<") -WriteToHost:$false -DebugLevel:$true
                 } elseif ($IsBTBackupLogLine) {
                     # Ustawia JobBTBackupLogFile na podstawie linii z outputu
                     $JobBTBackupLogFileCount++
@@ -1206,11 +1018,11 @@ function ProcessBTBackupOrIssue {
                 } elseif ($IsBodyLine) {
                         # Dodaje linię do raportu mailowego na podstawie linii z outputu
                         $MessageArray = $MessageText -split '@'
-                        $ConfigFileParameters.jobs[$JobId].JobMailBody[$ConfigFileParameters.jobs[$JobId].JobMailBody.Count] = [PSCustomObject]@{
+                        $SessionConfig.jobs[$JobId].JobMailBody[$SessionConfig.jobs[$JobId].JobMailBody.Count] = [PSCustomObject]@{
                             Segment = $MessageArray[2]
                             Line    = $MessageArray[3]
                         }
-                        Write-Log -LogLine ("Job "+($JobId+1)+": JobMailBody >"+"<"+$($ConfigFileParameters.jobs[$JobId].JobMailBody[$ConfigFileParameters.jobs[$JobId].JobMailBody.Count-1].Segment)+"< >"+$($ConfigFileParameters.jobs[$JobId].JobMailBody[$ConfigFileParameters.jobs[$JobId].JobMailBody.Count-1].Line)+"<") -WriteToHost:$false -DebugLevel:$true
+                        Write-Log -LogLine ("Job "+($JobId+1)+": JobMailBody >"+"<"+$($SessionConfig.jobs[$JobId].JobMailBody[$SessionConfig.jobs[$JobId].JobMailBody.Count-1].Segment)+"< >"+$($SessionConfig.jobs[$JobId].JobMailBody[$SessionConfig.jobs[$JobId].JobMailBody.Count-1].Line)+"<") -WriteToHost:$false -DebugLevel:$true
                 }        
             } else {
                 # Wyświetla output z BT-Backup, nie zapisuje do logu bo informacja już została zapisana powyżej
@@ -1236,7 +1048,7 @@ function ProcessBTBackupOrIssue {
             -WriteToHost:$true
     } elseif ($JobBTBackupLogFileCount -eq 1) {
         try {
-            $ConfigFileParameters.jobs[$JobId].JobBTBackupLogFilePath = Get-Item $JobBTBackupLogFile -ErrorAction Stop
+            $SessionConfig.jobs[$JobId].JobBTBackupLogFilePath = Get-Item $JobBTBackupLogFile -ErrorAction Stop
         } catch {
             $AnalyzeControlRecordProblem = $true
             Write-LogError -LogMessagePrefix ("Job "+($JobId+1)+": ") -LogMessage ("Check JobBTBackupLogFile <$JobBTBackupLogFile>") -CallStackFrame:(Get-PSCallStack)[0] `
@@ -1244,7 +1056,7 @@ function ProcessBTBackupOrIssue {
                 -WriteToHost:$true
         }
     }
-    write-Log -LogLine ("Job "+($JobId+1)+": "+"JobBTBackupLogFilePath <$($ConfigFileParameters.jobs[$JobId].JobBTBackupLogFilePath)>") -WriteToHost:$false -DebugLevel:$true
+    write-Log -LogLine ("Job "+($JobId+1)+": "+"JobBTBackupLogFilePath <$($SessionConfig.jobs[$JobId].JobBTBackupLogFilePath)>") -WriteToHost:$false -DebugLevel:$true
 
     if ($JobRcloneLogFileCount -gt 1) {
         $AnalyzeControlRecordProblem = $true
@@ -1253,7 +1065,7 @@ function ProcessBTBackupOrIssue {
             -WriteToHost:$true
     } elseif ($JobRcloneLogFileCount -eq 1) {
         try {
-            $ConfigFileParameters.jobs[$JobId].JobRcloneLogFilePath = Get-Item $JobRcloneLogFile -ErrorAction Stop
+            $SessionConfig.jobs[$JobId].JobRcloneLogFilePath = Get-Item $JobRcloneLogFile -ErrorAction Stop
         } catch {
             $AnalyzeControlRecordProblem = $true
             Write-LogError -LogMessagePrefix ("Job "+($JobId+1)+": ") -LogMessage ("Check JobRcloneLogFile <$JobRcloneLogFile>") -CallStackFrame:(Get-PSCallStack)[0] `
@@ -1261,25 +1073,25 @@ function ProcessBTBackupOrIssue {
                 -WriteToHost:$true
         }
     }
-    write-Log -LogLine ("Job "+($JobId+1)+": "+"JobRcloneLogFilePath <$($ConfigFileParameters.jobs[$JobId].JobRcloneLogFilePath)>") -WriteToHost:$false -DebugLevel:$true
+    write-Log -LogLine ("Job "+($JobId+1)+": "+"JobRcloneLogFilePath <$($SessionConfig.jobs[$JobId].JobRcloneLogFilePath)>") -WriteToHost:$false -DebugLevel:$true
 
-    $ConfigFileParameters.jobs[$JobId].JobExitCode = $LASTEXITCODE
+    $SessionConfig.jobs[$JobId].JobExitCode = $LASTEXITCODE
     if ($LASTEXITCODE -ne 0) {
         if ($AnalyzeControlRecordProblem) {
-            $ConfigFileParameters.jobs[$JobId].JobFinalStatus = $JobStatus_Failed_ExitCode_ControlRecord
+            $SessionConfig.jobs[$JobId].JobFinalStatus = $JobStatus_Failed_ExitCode_ControlRecord
         } else {
-            $ConfigFileParameters.jobs[$JobId].JobFinalStatus = $JobStatus_Failed_ExitCode
+            $SessionConfig.jobs[$JobId].JobFinalStatus = $JobStatus_Failed_ExitCode
         }
         Write-LogError -LogMessagePrefix ("Job "+($JobId+1)+": ") -LogMessage ("Execute BT-Backup: $LASTEXITCODE") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -WriteToHost:$true
-        return $ConfigFileParameters.jobs[$JobId].JobFinalStatus
+        return $SessionConfig.jobs[$JobId].JobFinalStatus
     }
 
     if ($AnalyzeControlRecordProblem) {
-        $ConfigFileParameters.jobs[$JobId].JobFinalStatus = $JobStatus_Failed_Success_ControlRecord
+        $SessionConfig.jobs[$JobId].JobFinalStatus = $JobStatus_Failed_Success_ControlRecord
     } else {
-        $ConfigFileParameters.jobs[$JobId].JobFinalStatus = $JobStatus_Success
+        $SessionConfig.jobs[$JobId].JobFinalStatus = $JobStatus_Success
     }
     Write-Log -LogLine ("Job "+($JobId+1)+": "+"BT-Backup executeed successfully") -WriteToHost:$false
 
@@ -1294,22 +1106,21 @@ function ProcessBackupJobs {
         $SummaryFlags.SuccessJobs = 0
     }
 
-    for ($i = 0; $i -lt $ConfigFileParameters.jobs.count; $i++) {
+    for ($i = 0; $i -lt $SessionConfig.jobs.count; $i++) {
 
         if (-not $ValidateOnly) {
             # Przetwarza job tylko gdy jego status jest NotProcessed, jak jest inny to oznacza że posiada juz błąd lub finalny status
-            if ( ($ConfigFileParameters.jobs[$i].JobFinalStatus -eq $JobStatus_NotProcessed) ) {
+            if ( ($SessionConfig.jobs[$i].JobFinalStatus -eq $JobStatus_NotProcessed) ) {
                 $ShouldRun = if (-not [string]::IsNullOrWhiteSpace($RunJob)) {
-                    $ConfigFileParameters.jobs[$i].backup_name -eq $RunJob
+                    $SessionConfig.jobs[$i].backup_name -eq $RunJob
                 } else {
-                    ($ConfigFileParameters.jobs[$i].JobScheduled) -or $ValidateJobs -or $DryRun -or $RunAll
+                    ($SessionConfig.jobs[$i].JobScheduled) -or $ValidateJobs -or $DryRun -or $RunAll
                 }
 
                 if (-not $ShouldRun) {
-                    $ConfigFileParameters.jobs[$i].JobFinalStatus = $JobStatus_Skipped
+                    $SessionConfig.jobs[$i].JobFinalStatus = $JobStatus_Skipped
                 } else {
-                    $Result_ProcessBTBackupOrIssue = ProcessBTBackupOrIssue -JobId $i
-                    if ($null -eq $Result_ProcessBTBackupOrIssue) {
+                    if ($null -eq (ProcessBTBackupOrIssue -JobId $i)) {
                         # Job zakończył się sukcesem
                         $SummaryFlags.SuccessJobs++
                     } 
@@ -1318,8 +1129,8 @@ function ProcessBackupJobs {
         }
 
         # Wyświetla status joba
-        $JobScheduledText = if ($ConfigFileParameters.jobs[$i].JobScheduled) { "Yes" } else { "No" }
-        Write-Log -LogLine ("Job "+($i+1)+": "+$ConfigFileParameters.jobs[$i].backup_name+" (Scheduled: "+$JobScheduledText+") Status: "+$($JobStatusTexts[$ConfigFileParameters.jobs[$i].JobFinalStatus] -f $ConfigFileParameters.jobs[$i].JobExitCode)+" "+$ConfigFileParameters.jobs[$i].JobSummaryFlags) -WriteToMail:$false -WriteToHost:$true
+        $JobScheduledText = if ($SessionConfig.jobs[$i].JobScheduled) { "Yes" } else { "No" }
+        Write-Log -LogLine ("Job "+($i+1)+": "+$SessionConfig.jobs[$i].backup_name+" (Scheduled: "+$JobScheduledText+") Status: "+$($JobStatusTexts[$SessionConfig.jobs[$i].JobFinalStatus] -f $SessionConfig.jobs[$i].JobExitCode)+" "+$SessionConfig.jobs[$i].JobSummaryFlags) -WriteToMail:$false -WriteToHost:$true
     }
 
     if (-not $ValidateOnly) {
@@ -1341,31 +1152,31 @@ function ProcessResolveJobStatuses {
     $Found_JobStatus_Failed_Success_ControlRecord = 0
 
     # Sprawdzenie, czy którykolwiek job ma status Falied lub NotProcessed i ustawienie flagi
-    for ($i = 0; $i -lt $ConfigFileParameters.jobs.count; $i++) {
+    for ($i = 0; $i -lt $SessionConfig.jobs.count; $i++) {
         # Nie traktuje jako problem jobów ze statusem NotProcessed, jeżeli włączony validate only,
         # tryb validate only z założenia pomija uruchomienie jobów
-        if ( ($ConfigFileParameters.jobs[$i].JobFinalStatus -eq $JobStatus_NotProcessed) -and (-not $ValidateOnly) ) {
+        if ( ($SessionConfig.jobs[$i].JobFinalStatus -eq $JobStatus_NotProcessed) -and (-not $ValidateOnly) ) {
             $Found_JobStatus_NotProcessed++
         }
-        if ($ConfigFileParameters.jobs[$i].JobFinalStatus -eq $JobStatus_Failed_Definition) {
+        if ($SessionConfig.jobs[$i].JobFinalStatus -eq $JobStatus_Failed_Definition) {
             $Found_JobStatus_Failed_Definition++
         }
-        if ($ConfigFileParameters.jobs[$i].JobFinalStatus -eq $JobStatus_Failed_Execution) {
+        if ($SessionConfig.jobs[$i].JobFinalStatus -eq $JobStatus_Failed_Execution) {
             $Found_JobStatus_Failed_Execution++
         }
-        if ($ConfigFileParameters.jobs[$i].JobFinalStatus -eq $JobStatus_Failed_ExitCode) {
+        if ($SessionConfig.jobs[$i].JobFinalStatus -eq $JobStatus_Failed_ExitCode) {
             $Found_JobStatus_Failed_ExitCode++
         }
-        if ($ConfigFileParameters.jobs[$i].JobFinalStatus -eq $JobStatus_Failed_ExitCode_ControlRecord) {
+        if ($SessionConfig.jobs[$i].JobFinalStatus -eq $JobStatus_Failed_ExitCode_ControlRecord) {
             $Found_JobStatus_Failed_ExitCode_ControlRecord++
         }
-        if ($ConfigFileParameters.jobs[$i].JobFinalStatus -eq $JobStatus_Failed_Success_ControlRecord) {
+        if ($SessionConfig.jobs[$i].JobFinalStatus -eq $JobStatus_Failed_Success_ControlRecord) {
             $Found_JobStatus_Failed_Success_ControlRecord++
         }
     }
 
     if ($Found_JobStatus_NotProcessed -gt 0) {
-        $ExitResults[$ExitResults.Count+1] = $ExitDefinitions.UnprocessedError
+        $ExitResults[$ExitResults.Count+1] = $ScriptExit.UnprocessedError
         Write-LogError -LogMessage ("Jobs Count: $Found_JobStatus_NotProcessed") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$($ExitResults[$ExitResults.Count]) -IncludeErrorMessage:$true `
@@ -1373,7 +1184,7 @@ function ProcessResolveJobStatuses {
     }
 
     if ($Found_JobStatus_Failed_Definition -gt 0) {
-        $ExitResults[$ExitResults.Count+1] = $ExitDefinitions.DefinitionError
+        $ExitResults[$ExitResults.Count+1] = $ScriptExit.DefinitionError
         Write-LogError -LogMessage ("Jobs Count: $Found_JobStatus_Failed_Definition") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$($ExitResults[$ExitResults.Count]) -IncludeErrorMessage:$true `
@@ -1381,7 +1192,7 @@ function ProcessResolveJobStatuses {
     }
 
      if ($Found_JobStatus_Failed_Execution -gt 0) {
-        $ExitResults[$ExitResults.Count+1] = $ExitDefinitions.ExecutionError
+        $ExitResults[$ExitResults.Count+1] = $ScriptExit.ExecutionError
         Write-LogError -LogMessage ("Jobs Count: $Found_JobStatus_Failed_Execution") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$($ExitResults[$ExitResults.Count]) -IncludeErrorMessage:$true `
@@ -1389,7 +1200,7 @@ function ProcessResolveJobStatuses {
     }
 
     if ($Found_JobStatus_Failed_ExitCode -gt 0) {
-        $ExitResults[$ExitResults.Count+1] = $ExitDefinitions.ExitCodeError
+        $ExitResults[$ExitResults.Count+1] = $ScriptExit.ExitCodeError
         Write-LogError -LogMessage ("Jobs Count: $Found_JobStatus_Failed_ExitCode") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$($ExitResults[$ExitResults.Count]) -IncludeErrorMessage:$true `
@@ -1397,7 +1208,7 @@ function ProcessResolveJobStatuses {
     }
     
     if ($Found_JobStatus_Failed_ExitCode_ControlRecord -gt 0) {
-        $ExitResults[$ExitResults.Count+1] = $ExitDefinitions.ExitCodeControlError
+        $ExitResults[$ExitResults.Count+1] = $ScriptExit.ExitCodeControlError
         Write-LogError -LogMessage ("Jobs Count: $Found_JobStatus_Failed_ExitCode_ControlRecord") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$($ExitResults[$ExitResults.Count]) -IncludeErrorMessage:$true `
@@ -1405,7 +1216,7 @@ function ProcessResolveJobStatuses {
     }
 
     if ($Found_JobStatus_Failed_Success_ControlRecord -gt 0) {
-        $ExitResults[$ExitResults.Count+1] = $ExitDefinitions.ControlRecordError
+        $ExitResults[$ExitResults.Count+1] = $ScriptExit.ControlRecordError
         Write-LogError -LogMessage ("Jobs Count: $Found_JobStatus_Failed_Success_ControlRecord") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$($ExitResults[$ExitResults.Count]) -IncludeErrorMessage:$true `
@@ -1414,9 +1225,9 @@ function ProcessResolveJobStatuses {
  
     # Sprawdzenie czy job wskazany w RunJob istnieje w planie
     if (-not [string]::IsNullOrWhiteSpace($RunJob)) {
-        $MatchingJob = $ConfigFileParameters.jobs | Where-Object { $_.backup_name -eq $RunJob }
+        $MatchingJob = $SessionConfig.jobs | Where-Object { $_.backup_name -eq $RunJob }
         if (-not $MatchingJob) {
-            $ExitResults[$ExitResults.Count+1] = $ExitDefinitions.RunJobNotFound
+            $ExitResults[$ExitResults.Count+1] = $ScriptExit.RunJobNotFound
             Write-LogError -LogMessage ("Parameter Arg.RunJob is set, job with backup_name >$RunJob< not found in backup plan.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -ExitResult:$($ExitResults[$ExitResults.Count]) -IncludeErrorMessage:$true `
@@ -1492,27 +1303,27 @@ $body = @"
     </tr>
 "@
 
-    for ($i = 0; $i -lt $ConfigFileParameters.jobs.count; $i++) {
+    for ($i = 0; $i -lt $SessionConfig.jobs.count; $i++) {
 
         # Przygotowuje zmienne do kolumn tabeli HTML
         $JobNo = $i + 1
-        $JobBackupName = $ConfigFileParameters.jobs[$i].backup_name
-        $JobScheduledText = if ($ConfigFileParameters.jobs[$i].JobScheduled) { "Yes" } else { "No" }
-        $JobStatusEscaped = [System.Net.WebUtility]::HtmlEncode($JobStatusTexts[$ConfigFileParameters.jobs[$i].JobFinalStatus] -f $ConfigFileParameters.jobs[$i].JobExitCode)
-        if ($ConfigFileParameters.jobs[$i].JobFinalStatus -eq $JobStatus_Success) {
+        $JobBackupName = $SessionConfig.jobs[$i].backup_name
+        $JobScheduledText = if ($SessionConfig.jobs[$i].JobScheduled) { "Yes" } else { "No" }
+        $JobStatusEscaped = [System.Net.WebUtility]::HtmlEncode($JobStatusTexts[$SessionConfig.jobs[$i].JobFinalStatus] -f $SessionConfig.jobs[$i].JobExitCode)
+        if ($SessionConfig.jobs[$i].JobFinalStatus -eq $JobStatus_Success) {
             $JobStatusEscaped = '<span style="color:#00A800;">' + $JobStatusEscaped + '</span>'
-        } elseif ($ConfigFileParameters.jobs[$i].JobFinalStatus -ne $JobStatus_Skipped) {
+        } elseif ($SessionConfig.jobs[$i].JobFinalStatus -ne $JobStatus_Skipped) {
             $JobStatusEscaped = '<span style="color:#FF0000;">' + $JobStatusEscaped + '</span>'
         }
-        $JobFlags = $ConfigFileParameters.jobs[$i].JobSummaryFlags
+        $JobFlags = $SessionConfig.jobs[$i].JobSummaryFlags
         if ((-not [string]::IsNullOrWhiteSpace($JobFlags)) -and ($JobFlags -cnotmatch '^\([XN]{4}\)$')) {
             $JobFlags = '<span style="color:#0000FF;">' + $JobFlags + '</span>'
         }
 
         # Przygotowuje zmienną do kolumny Log Summary w tabeli HTML
         $JobEscaped = ""
-        for ($j = 0; $j -lt $ConfigFileParameters.jobs[$i].JobMailBody.count; $j++) {
-            $JobEscaped += [System.Net.WebUtility]::HtmlEncode($($ConfigFileParameters.jobs[$i].JobMailBody[$j].Line))+ '<br>'
+        for ($j = 0; $j -lt $SessionConfig.jobs[$i].JobMailBody.count; $j++) {
+            $JobEscaped += [System.Net.WebUtility]::HtmlEncode($($SessionConfig.jobs[$i].JobMailBody[$j].Line))+ '<br>'
         }
 
 $body += @"
@@ -1551,12 +1362,12 @@ $body += @"
                 }
 
                 # dodaje pliki log z jobów
-                for ($i = 0; $i -lt $ConfigFileParameters.jobs.count; $i++) {
-                    if ($null -ne ($ConfigFileParameters.jobs[$i].JobBTBackupLogFilePath)) {
-                        $ItemsToZip += $($ConfigFileParameters.jobs[$i].JobBTBackupLogFilePath.FullName)
+                for ($i = 0; $i -lt $SessionConfig.jobs.count; $i++) {
+                    if ($null -ne ($SessionConfig.jobs[$i].JobBTBackupLogFilePath)) {
+                        $ItemsToZip += $($SessionConfig.jobs[$i].JobBTBackupLogFilePath.FullName)
                     }
-                    if ($null -ne ($ConfigFileParameters.jobs[$i].JobRcloneLogFilePath)) {
-                        $ItemsToZip += $($ConfigFileParameters.jobs[$i].JobRcloneLogFilePath.FullName)
+                    if ($null -ne ($SessionConfig.jobs[$i].JobRcloneLogFilePath)) {
+                        $ItemsToZip += $($SessionConfig.jobs[$i].JobRcloneLogFilePath.FullName)
                     }
                 }
 
@@ -1566,7 +1377,7 @@ $body += @"
                     Compress-Archive -Path $ItemsToZip -DestinationPath $MailConfig.Attachement -ErrorAction Stop
                 }
             } catch {
-                $ExitResult_local=$ExitDefinitions.MailAttachement
+                $ExitResult_local=$BTExit.MailAttachement
                 Write-LogError -LogMessage ("Prepare mail attachement") -CallStackFrame:(Get-PSCallStack)[0] `
                     -ErrorRecord:$_ `
                     -ExitResult:$ExitResult_local `
@@ -1582,7 +1393,7 @@ $body += @"
             # konwersja blob na SecureString
             $SecurePassword = ConvertTo-SecureString $($MailConfig.MailCredentialsFileData.Password) -ErrorAction Stop
         } catch {
-            $ExitResult_local=$ExitDefinitions.MailCredentials
+            $ExitResult_local=$BTExit.MailCredentials
             Write-LogError -LogMessage ("Mail Credentials") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -1606,7 +1417,7 @@ $body += @"
             }
             Write-Log -LogLine ("Mail sent successfully") -WriteToHost:$false
         } catch {
-            $ExitResult_local=$ExitDefinitions.MailSend
+            $ExitResult_local=$BTExit.MailSend
             Write-LogError -LogMessage ("Send Mail") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -1693,7 +1504,7 @@ function Write-BackupPlanSummary {
             $ExitResults_displayed = $_
             Write-Log -LogLine ("Error: "+$($ExitResults[$ExitResults_displayed]).Code+" "+$($ExitResults[$ExitResults_displayed]).Message) -WriteToMail:$true -MailSegment:"Summary" -WriteToHost:$true
         }
-        $ExitResult_local=$ExitDefinitions.Multiple
+        $ExitResult_local=$BTExit.Multiple
         Write-Log -LogLine ((Get-ModeString)+"Backup plan failed with Error: "+$($ExitResult_local.Code)+" "+$ExitResult_local.Message+" ("+$ExitResults.count+")"+" "+(Get-SummaryFlagsString -LongVersion:$true)+" (Duration: $(Get-ElapsedDurationString -StartTime $DT))") -WriteToMail:$true -MailSegment:"Summary" -WriteToHost:$true
     }
 
@@ -1710,7 +1521,7 @@ function Write-BackupPlanFinalSummary {
 
     if ($ExitResults.count -eq 0) {
         Write-Log -LogLine ("Finish backup plan $($ConfigFileInfo.BaseName)"+": Completed successfully") -WriteToMail:$false -WriteToHost:$true
-        $ExitResult_final=$ExitDefinitions.Success
+        $ExitResult_final=$BTExit.Success
     } elseif ($ExitResults.count -eq 1) {
         Write-Log -LogLine ("Finish backup plan $($ConfigFileInfo.BaseName)"+": Completed with Error: "+$($ExitResults[1]).Code+" "+$($ExitResults[1]).Message) -WriteToMail:$false -WriteToHost:$true
         $ExitResult_final=$ExitResults[1]
@@ -1720,7 +1531,7 @@ function Write-BackupPlanFinalSummary {
                 Write-Log -LogLine ("Error: "+$($ExitResults[$_]).Code+" "+$($ExitResults[$_]).Message) -WriteToMail:$false -WriteToHost:$true
             }
         }
-        $ExitResult_final=$ExitDefinitions.Multiple
+        $ExitResult_final=$BTExit.Multiple
         Write-Log -LogLine ("Finish backup plan $($ConfigFileInfo.BaseName)"+": Completed with Error: "+$($ExitResult_final.Code)+" "+$ExitResult_final.Message+" ("+$ExitResults.count+")") -WriteToMail:$false -WriteToHost:$true
     }
 
@@ -1730,59 +1541,60 @@ function Write-BackupPlanFinalSummary {
 ### Main script execution starts here
 
 # Wczytuje i waliduje konfigurację backup planu, inicjalizuje raportowanie mailowe
-$ExitResult_single = ProcessParamOrIssue
-if ($null -ne $ExitResult_single) {
-    $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+if ($null -ne ($rc = ProcessParamOrIssue)) {
+    $ExitResults[$ExitResults.Count+1] = $rc
 }
 
-# Waliduje konfigurację backup jobs
+# Wczytuje i waliduje job_defaults oraz jobs z pliku konfiguracyjnego backup planu
 # wykonuje się tylko wtedy, gdy nie było wcześniejszych błędów
 if ($ExitResults.count -eq 0) {
-    $ExitResult_single = ProcessParamJobs
-    if ($null -ne $ExitResult_single) {
-        $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+    if ($null -ne ($rc = ProcessParamJobsOrIssue)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
+    }
+}
+
+# Waliduje logicznie parametry backup jobs, ustawia JobReady i JobScheduled
+# wykonuje się tylko wtedy, gdy nie było wcześniejszych błędów
+if ($ExitResults.count -eq 0) {
+    if ($null -ne ($rc = ProcessJobsReadiness)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
     }
 }
 
 # Tworzy plik lock koordynatora,
 # wykonuje się tylko wtedy, gdy nie było wcześniejszych błędów
 if ($ExitResults.count -eq 0) {
-    $ExitResult_single = Open-CoordinatorLockFile -Command $Script.CommandPath
-    if ($null -ne $ExitResult_single) {
-        $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+    if ($null -ne ($rc = Open-CoordinatorLockFile -Command $Script.CommandPath)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
     }
 }
 
 # Sprawdza, czy trwa zamykanie systemu lub zostało ono zaplanowane,
 # wykonuje się tylko wtedy, gdy nie było wcześniejszych błędów
 if ($ExitResults.count -eq 0) {
-    $ExitResult_single = Test-ShutdownPending
-    if ($null -ne $ExitResult_single) {
-        $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+    if ($null -ne ($rc = Test-ShutdownPending)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
     }
 }
 
 # Tworzy plik lock dla tej sesji,
 # wykonuje się tylko wtedy, gdy nie było wcześniejszych błędów
 if ($ExitResults.count -eq 0) {
-    $ExitResult_single = Open-SessionLockFile -Command $Script.CommandPath
-    if ($null -ne $ExitResult_single) {
-        $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+    if ($null -ne ($rc = Open-SessionLockFile -Command $Script.CommandPath)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
     }
 }
 
 # Usuwa plik lock koordynatora dla tej sesji
-$ExitResult_single = Close-CoordinatorLockFile
-if ($null -ne $ExitResult_single) {
-    $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+if ($null -ne ($rc = Close-CoordinatorLockFile)) {
+    $ExitResults[$ExitResults.Count+1] = $rc
 }
 
 # Uruchamia backup joby startujące bt-backup i wyświetla status jobów
 # wykonuje się tylko wtedy, gdy nie było wcześniejszych błędów
 if ($ExitResults.count -eq 0) {
-    $ExitResult_single = ProcessBackupJobs
-    if ($null -ne $ExitResult_single) {
-        $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+    if ($null -ne ($rc = ProcessBackupJobs)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
     }
 }
 
@@ -1799,22 +1611,19 @@ $ExitResults_displayed = Write-BackupPlanSummary
 # Wysyła raport mailowy,
 # wykonuje się tylko wtedy, gdy nie jest to tryb walidacji
 if ((-not $ValidateOnly) -and (-not $ValidateJobs)) {
-    $ExitResult_single = ProcessMailOrIssue
-    if ($null -ne $ExitResult_single) {
-        $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+    if ($null -ne ($rc = ProcessMailOrIssue)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
     }
 }
 
 # Czyści katalog i pliki tymczasowe dla tej sesji
-$ExitResult_single = Remove-SessionTemporaryDirectory
-if ($null -ne $ExitResult_single) {
-    $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+if ($null -ne ($rc = Remove-SessionTemporaryDirectory)) {
+    $ExitResults[$ExitResults.Count+1] = $rc
 }
 
 # Usuwa plik lock dla tej sesji
-$ExitResult_single = Close-SessionLockFile
-if ($null -ne $ExitResult_single) {
-    $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+if ($null -ne ($rc = Close-SessionLockFile)) {
+    $ExitResults[$ExitResults.Count+1] = $rc
 }
 
 # Ostateczne podsumowanie wykonania backup planu po wysłaniu raportu mailowego i czyszczeniu plików tymczasowych,

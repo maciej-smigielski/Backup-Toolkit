@@ -64,6 +64,7 @@ The installation package includes ready-to-use example configurations and script
 - [Architecture](./Architecture.md)
 - [Components](./Components.md)
 - [BT-Backup](./BT-Backup.md)
+- [BT-Backup Recipes](./BT-Backup-Recipes.md)
 - [BT-Plan](./BT-Plan.md)
 - [BT-Plan-Schedule](./BT-Plan-Schedule.md)
 - [BT-Shutdown](./BT-Shutdown.md)

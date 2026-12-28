@@ -19,7 +19,7 @@ plan_name = "plan-example"
 [runtime]
 # Parent folder for the per-session temp directory. Defaults to %TEMP%.
 temp_path = '%USERPROFILE%\AppData\Local\Temp'
-# Folder where the session lock file `BT-Plan_<plan_name>.lock` is created. Defaults to the folder containing this plan file.
+# Folder where the session lock file `BT-Plan.<plan_name>.lock` is created. Defaults to the folder containing this plan file.
 lock_path = 'Examples\BTRepository\Locks'
 
 [job_defaults]

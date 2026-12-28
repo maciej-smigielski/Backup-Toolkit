@@ -58,6 +58,8 @@ The four backup examples form two pairs, each showing the same source with a dif
 
 In a **Colocated Backup**, the configuration, logs, and backed-up data (`current/` + `archive/`) share one backup home under `BackupData/`. In a **Split Backup**, the configuration and logs stay under `BackupData/`, while the backed-up data resides in a separate **BackupStorage** outside the repository. Here, `Examples/BTStorage/` serves as BackupStorage; in a deployment, it could be on another volume. See the [Glossary](../Docs/Glossary.md#concepts) for the layout terminology.
 
+For more source and destination settings, including OneDrive, iCloud Drive, iCloud Photos, and HTTP servers, see [BT-Backup Recipes](../Docs/BT-Backup-Recipes.md).
+
 ### Backup example 1: Back up local files
 
 This is a basic local-to-local copy: it copies files from `Examples/Source/` into its own backup folder and does not connect to the internet. It demonstrates the tool's basic operation without requiring a remote service. The sample source folder is empty by default, so add disposable test files before running it. Previous versions are kept in the example's archive folder.
@@ -209,6 +211,7 @@ Do not add private credentials or personal service details to this sample config
 - [Components](../Docs/Components.md)
 - [Installation](../Docs/Installation.md)
 - [BT-Backup](../Docs/BT-Backup.md)
+- [BT-Backup Recipes](../Docs/BT-Backup-Recipes.md)
 - [BT-Plan](../Docs/BT-Plan.md)
 - [BT-Shutdown](../Docs/BT-Shutdown.md)
 - [BT-Mail-Credentials](../Docs/BT-Mail-Credentials.md)

@@ -94,7 +94,7 @@ param(
 try {
 
 # Wersja skryptu
-$ScriptVersion = "26.11.02.0"
+$ScriptVersion = "26.12.28.0"
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -148,26 +148,17 @@ try {
 # Inicjalizacja modułu BT.Common
 $null = Initialize-BTCommon -NoPause:($NoPause -or $FromPlan) -DebugMode:$DebugMode
 
-# Definicje kodów wyjścia i odpowiadających im komunikatów błędów
-$ExitDefinitions = @{
-    Success = @{ Code = 0; Message = "Completed successfully" }                         # Zakończono pomyślnie, w podsumowaniu wartość Message wpisane jawnie
-    Unhandled = @{ Code = 1; Message = "Unhandled exception" }                          # Nieobsłużony wyjątek, proces zatrzymany, w write-error wartość Code i Message wpisane jawnie 
-    General = @{ Code = 101; Message = "General validation error, process stopped" }    # Ogólny błąd walidacji, proces zatrzymany, nie powstaje plik log
-    Param = @{ Code = 102; Message = "Configuration parameter error, process failed" }
-    ParamRead = @{ Code = 103; Message = "Unable to read config file, process failed" }
-    ParamShow = @{ Code = 104; Message = "Unable to show content of config file, process failed" }
-    ParamParse = @{ Code = 105; Message = "Unable to parse config file, process failed" }
-    ParamDest = @{ Code = 106; Message = "Destination parameter error, process failed" }
-    RcloneConfigCredentials = @{ Code = 106; Message = "Rclone configuration credentials error, process failed" }
-    Multiple = @{ Code = 111; Message = "Multiple execution errors" }
-    RcloneVersion = @{ Code = 121; Message = "Rclone version check failed" }
-    RcloneListing = @{ Code = 122; Message = "Rclone listing failed" }
-    RcloneSync = @{ Code = 123; Message = "Rclone execution failed" }
-    StatsArchive = @{ Code = 131; Message = "Archive statistics collection failed" }
-    StatsRcloneLog = @{ Code = 132; Message = "Rclone log statistics collection failed" }
-    MailAttachement = @{ Code = 141; Message = "Mail attachement preparation failed" }
-    MailCredentials = @{ Code = 142; Message = "Mail credentials failed" }
-    MailSend = @{ Code = 143; Message = "Send mail failed" }
+# Definicje lokalnych kodów wyjścia skryptu i odpowiadających im komunikatów błędów, numeracja wspólna z $BTExit (BT.Common)
+# Zakres kodów lokalnych skryptu: 200-249
+$ScriptExit = @{
+    RcloneVersion = @{ Code = 201; Message = "Rclone version check failed" }
+    RcloneListing = @{ Code = 202; Message = "Rclone listing failed" }
+    RcloneStorage = @{ Code = 203; Message = "Rclone destination storage error, process failed" }   # Brak katalogu storage, backup_name, current lub archive w miejscu docelowym
+    #
+    RcloneSync = @{ Code = 211; Message = "Rclone execution failed" }
+    #
+    StatsArchive = @{ Code = 221; Message = "Archive statistics collection failed" }
+    StatsRcloneLog = @{ Code = 222; Message = "Rclone log statistics collection failed" }
 }
 
 # Zbiór kodów wyjścia i komunikatów błędów
@@ -184,7 +175,10 @@ $default_script_log_prefix = "BT-Backup"        # prefix pliku log skryptu dla s
 $default_lock_prefix = "BT-Backup"              # prefix pliku lock dla sesji
 $default_config_extension = "BT-Backup"         # rozszerzenie pliku konfiguracyjnego backup
 $default_filter_extension = "BT-Filter"         # rozszerzenie pliku konfiguracyjnego filter rclone
-
+$default_script_log_extension = "log"           # rozszerzenie pliku log skryptu
+$default_rclone_log_extension = "log"           # rozszerzenie pliku log rclone
+$default_lock_extension = "lock"                # rozszerzenie pliku lock
+    
 # Pobranie aktualnej daty i czasu
 $DT = Get-Date
 $DTSTR = "$($DT.ToString("yyyy-MM-dd_HH-mm-ss"))"
@@ -216,7 +210,7 @@ Write-Log -LogLine ("Arg.Debug: >$($DebugMode)<") -DebugLevel:$true -WriteToHost
 
 # Sprawdzenie parametrów, plik ConfigFile musi być podany i nie może być pusty
 if ([string]::IsNullOrWhiteSpace($ConfigFile)) {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage ("Parameter Arg.ConfigFile is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -228,7 +222,7 @@ if ([string]::IsNullOrWhiteSpace($ConfigFile)) {
 try {
     $ConfigFilePath = Get-Item $ConfigFile -ErrorAction Stop
 } catch {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage ("Check parameter Arg.ConfigFile >$ConfigFile<") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$_ `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -239,7 +233,7 @@ Write-Log -LogLine ("ConfigFilePath: >$ConfigFilePath<") -DebugLevel:$true -Writ
 
 # Sprawdzenie czy podana ścieżka do pliku ConfigFile wskazuje na plik (a nie katalog)
 if ($ConfigFilePath.PSIsContainer) {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage ("Parameter ConfigFilePath >$ConfigFilePath< points to a directory, not a file.") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -282,7 +276,7 @@ Write-Log -LogLine ("ConfigFileInfo.Extension: >$($ConfigFileInfo.Extension)<") 
 
 # Sprawdzenie BaseName, nazwa pliku config bez rozszerzenia, nie moze być pusta
 if ([string]::IsNullOrWhiteSpace($($ConfigFileInfo.BaseName))) {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage ("BaseName in ConfigFilePath >$ConfigFilePath< is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -290,10 +284,10 @@ if ([string]::IsNullOrWhiteSpace($($ConfigFileInfo.BaseName))) {
     Exit-Pause -ExitCode:$($ExitResult_local.Code)
 }
 
-# Sprawdzenie BaseName, nazwa pliku config nie może zawierać spacji ani zaczynać się od kropki
-if (($ConfigFileInfo.BaseName -match ' ') -or ($ConfigFileInfo.BaseName -match '^\.')) {
-    $ExitResult_local=$ExitDefinitions.General
-    Write-LogError -LogMessage ("BaseName in ConfigFilePath >$ConfigFilePath< cannot contain spaces or start with a dot.") -CallStackFrame:(Get-PSCallStack)[0] `
+# Sprawdzenie BaseName, nazwa pliku config nie może zawierać spacji ani kropek
+if (($ConfigFileInfo.BaseName -match ' ') -or ($ConfigFileInfo.BaseName -match '\.')) {
+    $ExitResult_local=$BTExit.General
+    Write-LogError -LogMessage ("BaseName in ConfigFilePath >$ConfigFilePath< cannot contain spaces or dots.") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
         -WriteToHost:$true
@@ -303,7 +297,7 @@ if (($ConfigFileInfo.BaseName -match ' ') -or ($ConfigFileInfo.BaseName -match '
 # Sprawdzenie rozszerzenia, musi być równa nazwie skryptu $default_config_extension
 # porównanie w wersji uppercase, aby zaakceptować różne wielkości liter
 if ($($ConfigFileInfo.Extension).ToUpperInvariant() -ne (("."+$($default_config_extension)).ToUpperInvariant())) {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage ("Extension in ConfigFilePath >$ConfigFilePath< must be >.$($default_config_extension)<.") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -317,7 +311,7 @@ if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
     try {
         $BTCommon.LogDir = Get-Item $LogPath -ErrorAction Stop
     } catch {
-        $ExitResult_local=$ExitDefinitions.General
+        $ExitResult_local=$BTExit.General
         Write-LogError -LogMessage ("Check parameter Arg.LogPath >$LogPath<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -329,7 +323,7 @@ if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
     try {
         $BTCommon.LogDir = Get-Item (Join-Path -Path $($ConfigFileInfo.HomeDir) -ChildPath $default_log_dir) -ErrorAction Stop
     } catch {
-        $ExitResult_local=$ExitDefinitions.General
+        $ExitResult_local=$BTExit.General
         Write-LogError -LogMessage ("Check $default_log_dir directory") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -340,7 +334,7 @@ if (-not [string]::IsNullOrWhiteSpace($LogPath)) {
 
 # Sprawdzenie czy podana ścieżka do katalogu log wskazuje na katalog (a nie plik)
 if (-not $BTCommon.LogDir.PSIsContainer) {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage ("Parameter BTCommon.LogDir >$($BTCommon.LogDir)< points to a file, not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -350,9 +344,9 @@ if (-not $BTCommon.LogDir.PSIsContainer) {
 
 # Tworzy plik log skryptu
 try {
-    $BTCommon.LogFile = New-Item -Path (Join-Path -Path $BTCommon.LogDir -ErrorAction Stop -ChildPath ($default_script_log_prefix+"_"+$($ConfigFileInfo.BaseName)+"_$DTSTR"+"_$PID"+".log")) -ItemType File -ErrorAction Stop
+    $BTCommon.LogFile = New-Item -Path (Join-Path -Path $BTCommon.LogDir -ErrorAction Stop -ChildPath ($default_script_log_prefix+"_"+$($ConfigFileInfo.BaseName)+"_$DTSTR"+"_$PID"+"."+$default_script_log_extension)) -ItemType File -ErrorAction Stop
 } catch {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage ("Create BTCommon.LogFile") -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$_ `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -371,48 +365,17 @@ $MailConfig = [PSCustomObject]@{
     Attachement = ""                 # załącznik do maila, ścieżka do pliku
 }
 
-# Parametry backupu
-$ConfigFileParameters = [PSCustomObject]@{
+# Podstawowa konfiguracja backupu z pliku .BT-Backup (backup_name, backup_data)
+$BackupCoreConfig = [PSCustomObject]@{
     backup_name = [string]$null                     # nazwa backupu, musi istnieć i być stringiem
     backup_data = [string]$null                     # katalog backup_data, musi istnieć i być stringiem
     backup_data_expanded = [string]$null            # katalog backup_data z rozwiniętymi zmiennymi środowiskowymi
     BackupDataPath = ""                             # katalog backup_data, ustawiane po walidacji
-    #
-    temp_path = [string]$null                       # katalog tymczasowy, jeżeli istnieje, musi być stringiem
-    temp_path_expanded = [string]$null              # katalog tymczasowy z rozwiniętymi zmiennymi środowiskowymi
-    lock_path = [string]$null                       # katalog gdzie tworzony jest plik blokady, jeżeli istnieje, musi być stringiem
-    lock_path_expanded = [string]$null              # katalog gdzie tworzony jest plik blokady z rozwiniętymi zmiennymi środowiskowymi
-    #
-    mail_to = [string]$null                         # adres wysyłki mail, jeżeli istnieje, musi być stringiem
-    mail_credentials = [string]$null                # plik z danymi uwierzytelniającymi mail, jeżeli istnieje, musi być stringiem
-    mail_credentials_expanded = [string]$null       # plik z danymi uwierzytelniającymi mail z rozwiniętymi zmiennymi środowiskowymi
-    mail_attach_log = [boolean]$false               # czy dołączać log do maila, jeżeli istnieje, musi być booleanem
-    #
-    source_system = [string]$null                   # nazwa systemu źródłowego, jeżeli istnieje, musi być stringiem
-    source_path = [string]$null                     # katalog źródłowy, jeżeli istnieje, musi być stringiem
-    source_path_expanded = [string]$null            # katalog źródłowy z rozwiniętymi zmiennymi środowiskowymi
-    source_filter = [boolean]$false                 # czy jest plik filter, jeżeli istnieje, musi być booleanem
-    source_renames = [boolean]$false                # czy właczona opcja track renames, jeżeli istnieje, musi być booleanem
-    source_iphotos = [boolean]$false                # czy włączona opcja iPhoto, jeżeli istnieje, musi być booleanem
-    #
-    destination_system = [string]$null              # nazwa systemu na którym znajduje się storage, jeżeli istnieje, musi być stringiem
-    destination_storage = [string]$null             # katalog storage, jeżeli istnieje, musi być stringiem
-    destination_storage_expanded = [string]$null    # katalog storage z rozwiniętymi zmiennymi środowiskowymi
-    destination_posix = [boolean]$true              # czy ścieżki w systemie docelowym są w formacie POSIX (używają /), interpretowany tylko gdy destination_system podany, musi być booleanem
-    destination_fc = [boolean]$true                 # wymusza zmianę wielkości liter w nazwach na docelowym, aby pasowały do źródła, włącza parametr rclone --fix-case
-    destination_cesd = [boolean]$true               # tworzy na docelowym puste katalogi obecne w źródle, włącza parametr rclone --create-empty-src-dirs
-    destination_de = [boolean]$true                 # usuwa z docelowego pliki wykluczone filtrami, włącza parametr rclone --delete-excluded
-    #
-    rclone_prog = [string]$null = "$PSScriptRoot\Utilities\Rclone\rclone.exe"   # ścieżka do programu rclone, jeżeli istnieje, musi być stringiem
-    rclone_prog_expanded = [string]$null            # ścieżka do programu rclone z rozwiniętymi zmiennymi środowiskowymi
-    rclone_config = [string]$null                   # plik z konfiguracją rclone, jeżeli istnieje, musi być stringiem
-    rclone_config_expanded = [string]$null          # plik z konfiguracją rclone z rozwiniętymi zmiennymi środowiskowymi
-    rclone_credentials = [string]$null              # plik z danymi uwierzytelniającymi rclone, jeżeli istnieje, musi być stringiem
-    rclone_credentials_expanded = [string]$null     # plik z danymi uwierzytelniającymi rclone z rozwiniętymi zmiennymi środowiskowymi}
 }
 
 # Konfiguracja wspólna sesji backupu
 $SessionConfig = [PSCustomObject]@{
+    ConfigFileContent = $null               # zawartość pliku ConfigFile wczytana z TOML w ProcessParamOrIssue
     RcloneExecuted = $false                 # czy rclone został uruchomiony
     RcloneExecutedSuccesfully = $false      # czy rclone zakończył się pomyślnie
     RcloneProgPath = ""                     # program rclone
@@ -462,9 +425,9 @@ function ProcessParamOrIssue {
 
     # Wczytuje parametry konfiguracyjne z pliku ConfigFile w formacie TOML
     try {
-        $ConfigFileContent = ConvertFrom-Toml (Get-Content -Encoding UTF8 $ConfigFilePath -Raw)
+        $SessionConfig.ConfigFileContent = ConvertFrom-Toml (Get-Content -Encoding UTF8 $ConfigFilePath -Raw)
     } catch {
-        $ExitResult_local=$ExitDefinitions.ParamRead
+        $ExitResult_local=$BTExit.ConfigFileRead
         Write-LogError -LogMessage ("Read content ConfigFilePath >$ConfigFilePath<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local `
@@ -475,7 +438,7 @@ function ProcessParamOrIssue {
     # Wyświetla zawartość odczytanego pliku ConfigFile w formacie TOML
     $TomlCount = 0
     try {
-        (ConvertTo-Toml -Depth 3 -InputObject $ConfigFileContent) -split "`r?`n" | ForEach-Object {
+        (ConvertTo-Toml -Depth 3 -InputObject $SessionConfig.ConfigFileContent) -split "`r?`n" | ForEach-Object {
             if (-not [string]::IsNullOrWhiteSpace($_)) {
                 Write-Log -LogLine ("ConfigFileContent: $_") -WriteToHost:$false -DebugLevel:$true
                 $TomlCount++
@@ -483,7 +446,7 @@ function ProcessParamOrIssue {
         }
     }
     catch {
-        $ExitResult_local=$ExitDefinitions.ParamShow
+        $ExitResult_local=$BTExit.ConfigFileShow
         Write-LogError -LogMessage ("Show content ConfigFilePath >$ConfigFilePath<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local `
@@ -492,418 +455,20 @@ function ProcessParamOrIssue {
     }
     Write-Log -LogLine ("ConfigFileContent.count: >$TomlCount<") -WriteToHost:$false -DebugLevel:$true
 
-    ### Waliduje ConfigFileContent i ustawia parametry ConfigFileParameters
+    ### Waliduje ConfigFileContent, ustawia parametry BackupCoreConfig, BTCommon oraz SessionConfig
 
-    # Walidacja bt-backup, czy istnieje i jest być OrderedDictionary
-    if ( (-not ($ConfigFileContent.Contains('bt-backup'))) -or
-         ( ($ConfigFileContent['bt-backup'] -is [System.Collections.Specialized.OrderedDictionary]) -eq $false ) ) {
-        # ConfigFileParameters.bt-backup: does not exist
-        # ConfigFileParameters.bt-backup: exists and is of valid type
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.bt-backup must exists and be an OrderedDictionary.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
+    # bt-backup.backup_name, musi istnieć, być stringiem i nie może być pusty
+    $BackupName = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$BackupName) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'bt-backup' -KeyName 'backup_name' -Required)) {
+        return $rc
     }
+    $BackupCoreConfig.backup_name = $BackupName
 
-    # Walidacja bt-backup.backup_name, musi istniec i być stringiem
-    if ( ($ConfigFileContent['bt-backup'].Contains('backup_name')) -and ($ConfigFileContent['bt-backup']['backup_name'] -is [string]) ) {
-        $ConfigFileParameters.backup_name = $ConfigFileContent['bt-backup'].backup_name
-        Write-Log -LogLine ("ConfigFileParameters.backup_name: >"+$ConfigFileParameters.backup_name+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.bt-backup.backup_name must exists and be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja bt-backup.backup_data, musi istniec i być stringiem
-    if ( ($ConfigFileContent['bt-backup'].Contains('backup_data')) -and ($ConfigFileContent['bt-backup']['backup_data'] -is [string]) ) {
-        $ConfigFileParameters.backup_data = $ConfigFileContent['bt-backup'].backup_data
-        Write-Log -LogLine ("ConfigFileParameters.backup_data: >"+$ConfigFileParameters.backup_data+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.bt-backup.backup_data must exists and be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja runtime, jeżeli istnieje to musi być OrderedDictionary
-    if ($ConfigFileContent.Contains('runtime')) {
-        # ConfigFileParameters.runtime: exist
-        if ( ($ConfigFileContent['runtime'] -is [System.Collections.Specialized.OrderedDictionary]) -eq $false ) {
-            # ConfigFileParameters.runtime: exists and is of valid type
-            $ExitResult_local=$ExitDefinitions.ParamParse
-            Write-LogError -LogMessage ("ConfigFileContent.runtime if it exists must be an OrderedDictionary.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
-    }
-
-    # Walidacja runtime.temp_path, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('runtime'))) -or (-not ($ConfigFileContent['runtime'].Contains('temp_path'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.temp_path: >"+$ConfigFileParameters.temp_path+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['runtime']['temp_path'] -is [string]) ) {
-        $ConfigFileParameters.temp_path = $ConfigFileContent['runtime'].temp_path
-        Write-Log -LogLine ("ConfigFileParameters.temp_path: >"+$ConfigFileParameters.temp_path+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.runtime.temp_path if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja runtime.lock_path, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('runtime'))) -or (-not ($ConfigFileContent['runtime'].Contains('lock_path'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.lock_path: >"+$ConfigFileParameters.lock_path+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['runtime']['lock_path'] -is [string]) ) {
-        $ConfigFileParameters.lock_path = $ConfigFileContent['runtime'].lock_path
-        Write-Log -LogLine ("ConfigFileParameters.lock_path: >"+$ConfigFileParameters.lock_path+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.runtime.lock_path if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja mail, jeżeli istnieje to musi być OrderedDictionary
-    if ($ConfigFileContent.Contains('mail')) {
-        # ConfigFileParameters.mail: exist
-        if ( ($ConfigFileContent['mail'] -is [System.Collections.Specialized.OrderedDictionary]) -eq $false ) {
-            # ConfigFileParameters.mail: exists and is of valid type
-            $ExitResult_local=$ExitDefinitions.ParamParse
-            Write-LogError -LogMessage ("ConfigFileContent.mail if it exists must be an OrderedDictionary.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
-    }
-
-    # Walidacja mail.mail_to, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('mail'))) -or (-not ($ConfigFileContent['mail'].Contains('mail_to'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.mail_to: >"+$ConfigFileParameters.mail_to+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['mail']['mail_to'] -is [string]) ) {
-        $ConfigFileParameters.mail_to = $ConfigFileContent['mail'].mail_to
-        Write-Log -LogLine ("ConfigFileParameters.mail_to: >"+$ConfigFileParameters.mail_to+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.mail.mail_to if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja mail.mail_credentials, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('mail'))) -or (-not ($ConfigFileContent['mail'].Contains('mail_credentials'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.mail_credentials: >"+$ConfigFileParameters.mail_credentials+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['mail']['mail_credentials'] -is [string]) ) {
-        $ConfigFileParameters.mail_credentials = $ConfigFileContent['mail'].mail_credentials
-        Write-Log -LogLine ("ConfigFileParameters.mail_credentials: >"+$ConfigFileParameters.mail_credentials+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.mail.mail_credentials if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja mail.mail_attach_log, jeżeli istnieje, musi być booleanem
-    if ( (-not ($ConfigFileContent.Contains('mail'))) -or (-not ($ConfigFileContent['mail'].Contains('mail_attach_log'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.mail_attach_log: >"+$ConfigFileParameters.mail_attach_log+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['mail']['mail_attach_log'] -is [boolean]) ) {
-        $ConfigFileParameters.mail_attach_log = $ConfigFileContent['mail'].mail_attach_log
-        Write-Log -LogLine ("ConfigFileParameters.mail_attach_log: >"+$ConfigFileParameters.mail_attach_log+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.mail.mail_attach_log if it exists must be a boolean.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja source, jeżeli istnieje to musi być OrderedDictionary
-    if ($ConfigFileContent.Contains('source')) {
-        # ConfigFileParameters.source: exist
-        if ( ($ConfigFileContent['source'] -is [System.Collections.Specialized.OrderedDictionary]) -eq $false ) {
-            # ConfigFileParameters.source: exists and is of valid type
-            $ExitResult_local=$ExitDefinitions.ParamParse
-            Write-LogError -LogMessage ("ConfigFileContent.source if it exists must be an OrderedDictionary.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
-    }
-
-    # Walidacja source.source_system, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('source'))) -or (-not ($ConfigFileContent['source'].Contains('source_system'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.source_system: >"+$ConfigFileParameters.source_system+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['source']['source_system'] -is [string]) ) {
-        $ConfigFileParameters.source_system = $ConfigFileContent['source'].source_system
-        Write-Log -LogLine ("ConfigFileParameters.source_system: >"+$ConfigFileParameters.source_system+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.source.source_system if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja source.source_path, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('source'))) -or (-not ($ConfigFileContent['source'].Contains('source_path'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.source_path: >"+$ConfigFileParameters.source_path+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['source']['source_path'] -is [string]) ) {
-        $ConfigFileParameters.source_path = $ConfigFileContent['source'].source_path
-        Write-Log -LogLine ("ConfigFileParameters.source_path: >"+$ConfigFileParameters.source_path+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.source.source_path if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja source.source_filter, jeżeli istnieje, musi być booleanem
-    if ( (-not ($ConfigFileContent.Contains('source'))) -or (-not ($ConfigFileContent['source'].Contains('source_filter'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.source_filter: >"+$ConfigFileParameters.source_filter+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['source']['source_filter'] -is [boolean]) ) {
-        $ConfigFileParameters.source_filter = $ConfigFileContent['source'].source_filter
-        Write-Log -LogLine ("ConfigFileParameters.source_filter: >"+$ConfigFileParameters.source_filter+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.source.source_filter if it exists must be a boolean.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja source.source_renames, jeżeli istnieje, musi być booleanem
-    if ( (-not ($ConfigFileContent.Contains('source'))) -or (-not ($ConfigFileContent['source'].Contains('source_renames'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.source_renames: >"+$ConfigFileParameters.source_renames+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['source']['source_renames'] -is [boolean]) ) {
-        $ConfigFileParameters.source_renames = $ConfigFileContent['source'].source_renames
-        Write-Log -LogLine ("ConfigFileParameters.source_renames: >"+$ConfigFileParameters.source_renames+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.source.source_renames if it exists must be a boolean.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja source.source_iphotos, jeżeli istnieje, musi być booleanem
-    if ( (-not ($ConfigFileContent.Contains('source'))) -or (-not ($ConfigFileContent['source'].Contains('source_iphotos'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.source_iphotos: >"+$ConfigFileParameters.source_iphotos+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['source']['source_iphotos'] -is [boolean]) ) {
-        $ConfigFileParameters.source_iphotos = $ConfigFileContent['source'].source_iphotos
-        Write-Log -LogLine ("ConfigFileParameters.source_iphotos: >"+$ConfigFileParameters.source_iphotos+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.source.source_iphotos if it exists must be a boolean.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja destination, jeżeli istnieje to musi być OrderedDictionary
-    if ($ConfigFileContent.Contains('destination')) {
-        # ConfigFileParameters.destination: exist
-        if ( ($ConfigFileContent['destination'] -is [System.Collections.Specialized.OrderedDictionary]) -eq $false ) {
-            # ConfigFileParameters.destination: exists and is of valid type
-            $ExitResult_local=$ExitDefinitions.ParamParse
-            Write-LogError -LogMessage ("ConfigFileContent.destination if it exists must be an OrderedDictionary.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
-    }
-
-    # Walidacja destination.destination_system, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('destination'))) -or (-not ($ConfigFileContent['destination'].Contains('destination_system'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.destination_system: >"+$ConfigFileParameters.destination_system+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['destination']['destination_system'] -is [string]) ) {
-        $ConfigFileParameters.destination_system = $ConfigFileContent['destination'].destination_system
-        Write-Log -LogLine ("ConfigFileParameters.destination_system: >"+$ConfigFileParameters.destination_system+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.destination.destination_system if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja destination.destination_storage, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('destination'))) -or (-not ($ConfigFileContent['destination'].Contains('destination_storage'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.destination_storage: >"+$ConfigFileParameters.destination_storage+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['destination']['destination_storage'] -is [string]) ) {
-        $ConfigFileParameters.destination_storage = $ConfigFileContent['destination'].destination_storage
-        Write-Log -LogLine ("ConfigFileParameters.destination_storage: >"+$ConfigFileParameters.destination_storage+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.destination.destination_storage if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja destination.destination_posix, jeżeli istnieje, musi być booleanem
-    if ( (-not ($ConfigFileContent.Contains('destination'))) -or (-not ($ConfigFileContent['destination'].Contains('destination_posix'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.destination_posix: >"+$ConfigFileParameters.destination_posix+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['destination']['destination_posix'] -is [boolean]) ) {
-        $ConfigFileParameters.destination_posix = $ConfigFileContent['destination'].destination_posix
-        Write-Log -LogLine ("ConfigFileParameters.destination_posix: >"+$ConfigFileParameters.destination_posix+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.destination.destination_posix if it exists must be a boolean.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja destination.destination_fc, jeżeli istnieje, musi być booleanem
-    if ( (-not ($ConfigFileContent.Contains('destination'))) -or (-not ($ConfigFileContent['destination'].Contains('destination_fc'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.destination_fc: >"+$ConfigFileParameters.destination_fc+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['destination']['destination_fc'] -is [boolean]) ) {
-        $ConfigFileParameters.destination_fc = $ConfigFileContent['destination'].destination_fc
-        Write-Log -LogLine ("ConfigFileParameters.destination_fc: >"+$ConfigFileParameters.destination_fc+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.destination.destination_fc if it exists must be a boolean.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja destination.destination_cesd, jeżeli istnieje, musi być booleanem
-    if ( (-not ($ConfigFileContent.Contains('destination'))) -or (-not ($ConfigFileContent['destination'].Contains('destination_cesd'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.destination_cesd: >"+$ConfigFileParameters.destination_cesd+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['destination']['destination_cesd'] -is [boolean]) ) {
-        $ConfigFileParameters.destination_cesd = $ConfigFileContent['destination'].destination_cesd
-        Write-Log -LogLine ("ConfigFileParameters.destination_cesd: >"+$ConfigFileParameters.destination_cesd+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.destination.destination_cesd if it exists must be a boolean.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja destination.destination_de, jeżeli istnieje, musi być booleanem
-    if ( (-not ($ConfigFileContent.Contains('destination'))) -or (-not ($ConfigFileContent['destination'].Contains('destination_de'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.destination_de: >"+$ConfigFileParameters.destination_de+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['destination']['destination_de'] -is [boolean]) ) {
-        $ConfigFileParameters.destination_de = $ConfigFileContent['destination'].destination_de
-        Write-Log -LogLine ("ConfigFileParameters.destination_de: >"+$ConfigFileParameters.destination_de+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.destination.destination_de if it exists must be a boolean.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja rclone, jeżeli istnieje to musi być OrderedDictionary
-    if ($ConfigFileContent.Contains('rclone')) {
-        # ConfigFileParameters.rclone: exist
-        if ( ($ConfigFileContent['rclone'] -is [System.Collections.Specialized.OrderedDictionary]) -eq $false ) {
-            # ConfigFileParameters.rclone: exists and is of valid type
-            $ExitResult_local=$ExitDefinitions.ParamParse
-            Write-LogError -LogMessage ("ConfigFileContent.rclone if it exists must be an OrderedDictionary.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
-    }
-
-    # Walidacja rclone.rclone_prog, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('rclone'))) -or (-not ($ConfigFileContent['rclone'].Contains('rclone_prog'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.rclone_prog: >"+$ConfigFileParameters.rclone_prog+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['rclone']['rclone_prog'] -is [string]) ) {
-        $ConfigFileParameters.rclone_prog = $ConfigFileContent['rclone'].rclone_prog
-        Write-Log -LogLine ("ConfigFileParameters.rclone_prog: >"+$ConfigFileParameters.rclone_prog+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.rclone.rclone_prog if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-    
-    # Walidacja rclone.rclone_config, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('rclone'))) -or (-not ($ConfigFileContent['rclone'].Contains('rclone_config'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.rclone_config: >"+$ConfigFileParameters.rclone_config+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['rclone']['rclone_config'] -is [string]) ) {
-        $ConfigFileParameters.rclone_config = $ConfigFileContent['rclone'].rclone_config
-        Write-Log -LogLine ("ConfigFileParameters.rclone_config: >"+$ConfigFileParameters.rclone_config+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.rclone.rclone_config if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    # Walidacja rclone.rclone_credentials, jeżeli istnieje, musi być stringiem
-    if ( (-not ($ConfigFileContent.Contains('rclone'))) -or (-not ($ConfigFileContent['rclone'].Contains('rclone_credentials'))) ) {
-        Write-Log -LogLine ("ConfigFileParameters.rclone_credentials: >"+$ConfigFileParameters.rclone_credentials+"< (Default)") -WriteToHost:$false
-    } elseif ( ($ConfigFileContent['rclone']['rclone_credentials'] -is [string]) ) {
-        $ConfigFileParameters.rclone_credentials = $ConfigFileContent['rclone'].rclone_credentials
-        Write-Log -LogLine ("ConfigFileParameters.rclone_credentials: >"+$ConfigFileParameters.rclone_credentials+"<") -WriteToHost:$false
-    } else {
-        $ExitResult_local=$ExitDefinitions.ParamParse
-        Write-LogError -LogMessage ("ConfigFileContent.rclone.rclone_credentials if it exists must be a string.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-
-    ### Waliduje ConfigFileParameters i ustawia parametry BTCommon oraz SessionConfig
-
-    # sprawdza czy backup_name jest podana w pliku konfiguracyjnym
-    if ([string]::IsNullOrWhiteSpace($ConfigFileParameters.backup_name)) {
-        $ExitResult_local=$ExitDefinitions.Param
-        Write-LogError -LogMessage ("ConfigFileParameters.backup_name is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
-    }
-    
     # sprawdza czy backup_name podana w pliku konfiguracyjnym jest taka sama jak bazowa nazwa pliku konfiguracyjnego
-    if ($ConfigFileParameters.backup_name -ne $($ConfigFileInfo.BaseName)) {
-        $ExitResult_local=$ExitDefinitions.Param
-        Write-LogError -LogMessage ("ConfigFileParameters.backup_name >"+$ConfigFileParameters.backup_name+"< not equal ConfigFileInfo.BaseName >"+$($ConfigFileInfo.BaseName)+"<") -CallStackFrame:(Get-PSCallStack)[0] `
+    if ($BackupCoreConfig.backup_name -ne $($ConfigFileInfo.BaseName)) {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("BackupCoreConfig.backup_name >"+$BackupCoreConfig.backup_name+"< not equal ConfigFileInfo.BaseName >"+$($ConfigFileInfo.BaseName)+"<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
             -WriteToHost:$true
@@ -911,44 +476,42 @@ function ProcessParamOrIssue {
     }
 
     # sprawdza czy backup_name podana w pliku konfiguracyjnym jest taka sama jak nazwa katalogu w którym jest plik konfiguracyjny
-    if ($ConfigFileParameters.backup_name -ne $($ConfigFileInfo.BaseDir)) {
-        $ExitResult_local=$ExitDefinitions.Param
-        Write-LogError -LogMessage ("ConfigFileParameters.backup_name >"+$ConfigFileParameters.backup_name+"< not equal ConfigFileInfo.BaseDir >"+$($ConfigFileInfo.BaseDir)+"<") -CallStackFrame:(Get-PSCallStack)[0] `
+    if ($BackupCoreConfig.backup_name -ne $($ConfigFileInfo.BaseDir)) {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("BackupCoreConfig.backup_name >"+$BackupCoreConfig.backup_name+"< not equal ConfigFileInfo.BaseDir >"+$($ConfigFileInfo.BaseDir)+"<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
             -WriteToHost:$true
         return $ExitResult_local
     }
 
-    # sprawdza czy backup_data jest podana w pliku konfiguracyjnym
-    if ([string]::IsNullOrWhiteSpace($ConfigFileParameters.backup_data)) {
-        $ExitResult_local=$ExitDefinitions.Param
-        Write-LogError -LogMessage ("ConfigFileParameters.backup_data is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
-            -ExitResult:$ExitResult_local `
-            -WriteToHost:$true
-        return $ExitResult_local
+    # bt-backup.backup_data, musi istnieć, być stringiem i nie może być pusty
+    $BackupData = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$BackupData) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'bt-backup' -KeyName 'backup_data' -Required)) {
+        return $rc
     }
+    $BackupCoreConfig.backup_data = $BackupData
 
     # sprawdza czy backup_data podany w pliku konfiguracyjnym istnieje
     try {
-        $ConfigFileParameters.backup_data_expanded = [System.Environment]::ExpandEnvironmentVariables($ConfigFileParameters.backup_data)
-        Write-Log -LogLine ("ConfigFileParameters.backup_data_expanded: >"+($ConfigFileParameters.backup_data_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
-        $ConfigFileParameters.BackupDataPath = Get-Item $ConfigFileParameters.backup_data_expanded -ErrorAction Stop
+        $BackupCoreConfig.backup_data_expanded = [System.Environment]::ExpandEnvironmentVariables($BackupCoreConfig.backup_data)
+        Write-Log -LogLine ("BackupCoreConfig.backup_data_expanded: >"+($BackupCoreConfig.backup_data_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
+        $BackupCoreConfig.BackupDataPath = Get-Item $BackupCoreConfig.backup_data_expanded -ErrorAction Stop
     } catch {
-        $ExitResult_local=$ExitDefinitions.Param
-        Write-LogError -LogMessage ("Check ConfigFileParameters.backup_data_expanded >"+$ConfigFileParameters.backup_data_expanded+"<") -CallStackFrame:(Get-PSCallStack)[0] `
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("Check BackupCoreConfig.backup_data_expanded >"+$BackupCoreConfig.backup_data_expanded+"<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local `
             -WriteToHost:$true
         return $ExitResult_local
     }
-    Write-Log -LogLine ("ConfigFileParameters.BackupDataPath: >"+($ConfigFileParameters.BackupDataPath)+"<") -WriteToHost:$false
+    Write-Log -LogLine ("BackupCoreConfig.BackupDataPath: >"+($BackupCoreConfig.BackupDataPath)+"<") -WriteToHost:$false
 
     # sprawdza czy backup_data podany w pliku konfiguracyjnym jest katalogiem
-    if (-not $ConfigFileParameters.BackupDataPath.PSIsContainer) {
-        $ExitResult_local=$ExitDefinitions.Param
-        Write-LogError -LogMessage ("ConfigFileParameters.backup_data_expanded >"+$ConfigFileParameters.backup_data_expanded+"< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
+    if (-not $BackupCoreConfig.BackupDataPath.PSIsContainer) {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("BackupCoreConfig.backup_data_expanded >"+$BackupCoreConfig.backup_data_expanded+"< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
             -WriteToHost:$true
@@ -956,86 +519,86 @@ function ProcessParamOrIssue {
     }
 
     # sprawdza czy backup_data podany w pliku konfiguracyjnym jest taki sam jak ścieżka do katalogu nadrzędnego w którym jest plik konfiguracyjny
-    if ($ConfigFileParameters.BackupDataPath.FullName.ToLowerInvariant() -ne $ConfigFileInfo.ParentDir.ToLowerInvariant()) {
-        $ExitResult_local=$ExitDefinitions.Param
-        Write-LogError -LogMessage ("ConfigFileParameters.backup_data_expanded >"+$ConfigFileParameters.backup_data_expanded+"< not equal ConfigFileInfo.ParentDir >"+$($ConfigFileInfo.ParentDir)+"<") -CallStackFrame:(Get-PSCallStack)[0] `
+    if ($BackupCoreConfig.BackupDataPath.FullName.ToLowerInvariant() -ne $ConfigFileInfo.ParentDir.ToLowerInvariant()) {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("BackupCoreConfig.backup_data_expanded >"+$BackupCoreConfig.backup_data_expanded+"< not equal ConfigFileInfo.ParentDir >"+$($ConfigFileInfo.ParentDir)+"<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
             -WriteToHost:$true
         return $ExitResult_local
     }
 
-    # katalog tymczasowy oraz wartość parametru wywołania rclone temp-dir, cache-dir
+    # katalog tymczasowy temp_path oraz wartość parametru wywołania rclone temp-dir, cache-dir
     $BTCommon.TempDir = ""
-    # jeżeli podane temp_path
-    if (-not ([string]::IsNullOrWhiteSpace($ConfigFileParameters.temp_path))) {
-        # czy istnieje temp_path
-        try {
-            $ConfigFileParameters.temp_path_expanded = [System.Environment]::ExpandEnvironmentVariables($ConfigFileParameters.temp_path)
-            Write-Log -LogLine ("ConfigFileParameters.temp_path_expanded: >"+($ConfigFileParameters.temp_path_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
-            $BTCommon.TempDir = Get-Item $ConfigFileParameters.temp_path_expanded -ErrorAction Stop
-        } catch {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("Check ConfigFileParameters.temp_path_expanded >"+$ConfigFileParameters.temp_path_expanded+"<") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$_ `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
+    $TempPath = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$TempPath) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'runtime' -KeyName 'temp_path' -DefaultValue $env:TEMP)) {
+        return $rc
+    }
 
-        # sprawdza czy temp_path podany w pliku konfiguracyjnym jest katalogiem
-        if (-not $BTCommon.TempDir.PSIsContainer) {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("ConfigFileParameters.temp_path_expanded >"+$ConfigFileParameters.temp_path_expanded+"< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
+    # czy istnieje temp_path ($BTCommon.TempDir)
+    try {
+        $TempPathExpanded = [System.Environment]::ExpandEnvironmentVariables($TempPath)
+        Write-Log -LogLine ("TempPathExpanded: >$TempPathExpanded<") -WriteToHost:$false -DebugLevel:$true
+        $BTCommon.TempDir = Get-Item $TempPathExpanded -ErrorAction Stop
+    } catch {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("Check TempPathExpanded >$TempPathExpanded<") -CallStackFrame:(Get-PSCallStack)[0] `
+            -ErrorRecord:$_ `
+            -ExitResult:$ExitResult_local `
+            -WriteToHost:$true
+        return $ExitResult_local
+    }
 
-    } else {
-        $BTCommon.TempDir = $env:TEMP
+    # sprawdza czy temp_path jest katalogiem ($BTCommon.TempDir)
+    if (-not $BTCommon.TempDir.PSIsContainer) {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("TempPathExpanded >$TempPathExpanded< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
+            -ErrorRecord:$null `
+            -ExitResult:$ExitResult_local `
+            -WriteToHost:$true
+        return $ExitResult_local
     }
     Write-Log -LogLine ("BTCommon.TempDir: >"+($BTCommon.TempDir)+"<") -WriteToHost:$false
 
-    # ścieżka do katalogu lock
+    # ścieżka do katalogu lock_path
     $BTCommon.LockDir = ""
-    # jeżeli podane lock_path
-    if (-not ([string]::IsNullOrWhiteSpace($ConfigFileParameters.lock_path))) {
-        # czy istnieje lock_path
-        try {
-            $ConfigFileParameters.lock_path_expanded = [System.Environment]::ExpandEnvironmentVariables($ConfigFileParameters.lock_path)
-            Write-Log -LogLine ("ConfigFileParameters.lock_path_expanded: >"+($ConfigFileParameters.lock_path_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
-            $BTCommon.LockDir = Get-Item $ConfigFileParameters.lock_path_expanded -ErrorAction Stop
-        } catch {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("Check ConfigFileParameters.lock_path_expanded >"+$ConfigFileParameters.lock_path_expanded+"<") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$_ `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
+    $LockPath = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$LockPath) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'runtime' -KeyName 'lock_path' -DefaultValue $ConfigFileInfo.HomeDir)) {
+        return $rc
+    }
 
-        # sprawdza czy lock_path podany w pliku konfiguracyjnym jest katalogiem
-        if (-not $BTCommon.LockDir.PSIsContainer) {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("ConfigFileParameters.lock_path_expanded >"+$ConfigFileParameters.lock_path_expanded+"< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
+    # czy istnieje lock_path ($BTCommon.LockDir)
+    try {
+        $LockPathExpanded = [System.Environment]::ExpandEnvironmentVariables($LockPath)
+        Write-Log -LogLine ("LockPathExpanded: >$LockPathExpanded<") -WriteToHost:$false -DebugLevel:$true
+        $BTCommon.LockDir = Get-Item $LockPathExpanded -ErrorAction Stop
+    } catch {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("Check LockPathExpanded >$LockPathExpanded<") -CallStackFrame:(Get-PSCallStack)[0] `
+            -ErrorRecord:$_ `
+            -ExitResult:$ExitResult_local `
+            -WriteToHost:$true
+        return $ExitResult_local
+    }
 
-    } else {
-        $BTCommon.LockDir = $($ConfigFileInfo.HomeDir)
+    # sprawdza czy lock_path jest katalogiem ($BTCommon.LockDir)
+    if (-not $BTCommon.LockDir.PSIsContainer) {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("LockPathExpanded >$LockPathExpanded< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
+            -ErrorRecord:$null `
+            -ExitResult:$ExitResult_local `
+            -WriteToHost:$true
+        return $ExitResult_local
     }
     Write-Log -LogLine ("BTCommon.LockDir: >"+($BTCommon.LockDir)+"<") -WriteToHost:$false
 
     # tworzy pełną ścieżkę do pliku lock, sam lock będzie wykonywany później
     try {
-        $BTCommon.SessionLockFile = Join-Path -Path $($BTCommon.LockDir) -ChildPath ("$default_lock_prefix"+"_"+$($ConfigFileInfo.BaseName)+".lock")
+        $BTCommon.SessionLockFile = Join-Path -Path $($BTCommon.LockDir) -ChildPath ("$default_lock_prefix"+"."+$($ConfigFileInfo.BaseName)+"."+$default_lock_extension)
     } catch {
-        $ExitResult_local=$ExitDefinitions.Param
+        $ExitResult_local=$BTExit.Param
         Write-LogError -LogMessage ("Unable to create session lock file name") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local `
@@ -1044,11 +607,17 @@ function ProcessParamOrIssue {
     }
     Write-Log -LogLine ("BTCommon.SessionLockFile: >"+($BTCommon.SessionLockFile)+"<") -WriteToHost:$false
 
+    # Walidacja mail.mail_to, jeżeli istnieje, musi być stringiem
+    $MailTo = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$MailTo) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'mail' -KeyName 'mail_to' -DefaultValue '' -AllowEmptyValue)) {
+        return $rc
+    }
     $MailToEnabled=$false
     # sprawdza mail_to
-    if (-not ([string]::IsNullOrWhiteSpace($ConfigFileParameters.mail_to))) {
+    if (-not ([string]::IsNullOrWhiteSpace($MailTo))) {
         # Adresy oddzielone ;
-        $MailConfig.MailTo = $ConfigFileParameters.mail_to -split ';'
+        $MailConfig.MailTo = $MailTo -split ';'
         # Usuwa puste wpisy i zbędne spacje
         $MailConfig.MailTo = $MailConfig.MailTo | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" }
         # Wyświeta adresy
@@ -1058,10 +627,10 @@ function ProcessParamOrIssue {
             Write-Log -LogLine ("MailConfig.MailTo: >$Address<") -WriteToHost:$false -DebugLevel:$true
         }
         # Wyświeta liczbę adresów
-        Write-Log -LogLine ("MailConfig.MailTo.Count: >"+$AddressCount+"<") -WriteToHost:$false -DebugLevel:$true
+        Write-Log -LogLine ("MailConfig.MailTo.Count: >"+$AddressCount+"<") -WriteToHost:$false
         if ($AddressCount -eq 0) {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("Check ConfigFileParameters.mail_to, MailTo.Address.Count is zero.") -CallStackFrame:(Get-PSCallStack)[0] `
+            $ExitResult_local=$BTExit.MailRecipients
+            Write-LogError -LogMessage "Config [mail] {mail_to} must contain at least one recipient." -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -ExitResult:$ExitResult_local `
                 -WriteToHost:$true
@@ -1071,21 +640,27 @@ function ProcessParamOrIssue {
         $MailToEnabled=$true
     }
 
+    # Walidacja mail.mail_credentials, jeżeli istnieje, musi być stringiem
+    $MailCredentialsPath = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$MailCredentialsPath) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'mail' -KeyName 'mail_credentials' -DefaultValue '' -AllowEmptyValue)) {
+        return $rc
+    }
     $MailCredentialsEnabled=$false
     # sprawdza mail_credentials
-    if (-not ([string]::IsNullOrWhiteSpace($ConfigFileParameters.mail_credentials))) {
+    if (-not ([string]::IsNullOrWhiteSpace($MailCredentialsPath))) {
         try {
-            $ConfigFileParameters.mail_credentials_expanded = [System.Environment]::ExpandEnvironmentVariables($ConfigFileParameters.mail_credentials)
-            Write-Log -LogLine ("ConfigFileParameters.mail_credentials_expanded: >"+($ConfigFileParameters.mail_credentials_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
-            $MailConfig.MailCredentialsFileData = Import-Clixml -Path $ConfigFileParameters.mail_credentials_expanded
+            $MailCredentialsPath = [System.Environment]::ExpandEnvironmentVariables($MailCredentialsPath)
+            $MailConfig.MailCredentialsFileData = Import-Clixml -Path $MailCredentialsPath
         } catch {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("Load ConfigFileParameters.mail_credentials_expanded >$($ConfigFileParameters.mail_credentials_expanded)<") -CallStackFrame:(Get-PSCallStack)[0] `
+            $ExitResult_local=$BTExit.Param
+            Write-LogError -LogMessage ("Load mail credentials file >$MailCredentialsPath<") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
                 -WriteToHost:$true
             return $ExitResult_local
         }
+        Write-Log -LogLine ("MailCredentialsFile: >$MailCredentialsPath<") -WriteToHost:$false
         Write-Log -LogLine ("MailCredentialsData.From: >$($MailConfig.MailCredentialsFileData.From)<") -WriteToHost:$false -DebugLevel:$true
         Write-Log -LogLine ("MailCredentialsData.smtpServer: >$($MailConfig.MailCredentialsFileData.smtpServer)<") -WriteToHost:$false -DebugLevel:$true
         Write-Log -LogLine ("MailCredentialsData.Port: >$($MailConfig.MailCredentialsFileData.Port)<") -WriteToHost:$false -DebugLevel:$true
@@ -1100,8 +675,15 @@ function ProcessParamOrIssue {
     }
     Write-Log -LogLine ("MailConfig.SendMail: >"+$MailConfig.SendMail+"<") -WriteToHost:$false
 
+    # Walidacja mail.mail_attach_log, jeżeli istnieje, musi być booleanem
+    $MailAttachLog = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$MailAttachLog) -ValueType Boolean `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'mail' -KeyName 'mail_attach_log' -DefaultValue $false)) {
+        return $rc
+    }
+
     # ustawia AttachLog
-    $MailConfig.AttachLog = $ConfigFileParameters.mail_attach_log
+    $MailConfig.AttachLog = $MailAttachLog
     Write-Log -LogLine ("MailConfig.AttachLog: >"+$MailConfig.AttachLog+"<") -WriteToHost:$false
 
     return $null    # wyjście z funkcji ProcessParamOrIssue, kod wyjścia $null oznacza brak błędów
@@ -1110,20 +692,55 @@ function ProcessParamOrIssue {
 # Waliduje konfigurację i parametry wywołania rclone
 function ProcessParamRcloneOrIssue {
 
+    # Walidacja source.source_system, jeżeli istnieje, musi być stringiem
+    $SourceSystem = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$SourceSystem) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'source' -KeyName 'source_system' -DefaultValue '' -AllowEmptyValue)) {
+        return $rc
+    }
+
+    # Walidacja source.source_path, jeżeli istnieje, musi być stringiem
+    $SourcePath = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$SourcePath) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'source' -KeyName 'source_path' -DefaultValue '' -AllowEmptyValue)) {
+        return $rc
+    }
+
+    # Walidacja source.source_filter, jeżeli istnieje, musi być booleanem
+    $SourceFilter = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$SourceFilter) -ValueType Boolean `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'source' -KeyName 'source_filter' -DefaultValue $false)) {
+        return $rc
+    }
+
+    # Walidacja source.source_renames, jeżeli istnieje, musi być booleanem
+    $SourceRenames = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$SourceRenames) -ValueType Boolean `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'source' -KeyName 'source_renames' -DefaultValue $false)) {
+        return $rc
+    }
+
+    # Walidacja source.source_iphotos, jeżeli istnieje, musi być booleanem
+    $SourceIphotos = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$SourceIphotos) -ValueType Boolean `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'source' -KeyName 'source_iphotos' -DefaultValue $false)) {
+        return $rc
+    }
+
     # parametr wywołania rclone source-path, RcloneSourcePath budowany z source_system i source_path
     $SessionConfig.RcloneSourcePath = ""
     # source_system i source_path nie moga być jednocześnie puste
-    if (-not ([string]::IsNullOrWhiteSpace($ConfigFileParameters.source_system))) {
-        $SessionConfig.RcloneSourcePath = $SessionConfig.RcloneSourcePath+($ConfigFileParameters.source_system)+":"
+    if (-not ([string]::IsNullOrWhiteSpace($SourceSystem))) {
+        $SessionConfig.RcloneSourcePath = $SourceSystem+":"
     }
-    if (-not ([string]::IsNullOrWhiteSpace($ConfigFileParameters.source_path))) {
-        $ConfigFileParameters.source_path_expanded = [System.Environment]::ExpandEnvironmentVariables($ConfigFileParameters.source_path)
-        Write-Log -LogLine ("ConfigFileParameters.source_path_expanded: >"+($ConfigFileParameters.source_path_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
-        $SessionConfig.RcloneSourcePath = $SessionConfig.RcloneSourcePath+($ConfigFileParameters.source_path_expanded)
+    if (-not ([string]::IsNullOrWhiteSpace($SourcePath))) {
+        $SourcePathExpanded = [System.Environment]::ExpandEnvironmentVariables($SourcePath)
+        Write-Log -LogLine "SourcePathExpanded: >$SourcePathExpanded<" -WriteToHost:$false -DebugLevel:$true
+        $SessionConfig.RcloneSourcePath = $SessionConfig.RcloneSourcePath+$SourcePathExpanded
     }
     if ($SessionConfig.RcloneSourcePath -eq "") {
-        $ExitResult_local=$ExitDefinitions.Param
-        Write-LogError -LogMessage ("ConfigFileParameters.source_system and ConfigFileParameters.source_path are empty.") -CallStackFrame:(Get-PSCallStack)[0] `
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage "Config [source] {source_system} and {source_path} are empty." -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
             -WriteToHost:$true
@@ -1134,13 +751,13 @@ function ProcessParamRcloneOrIssue {
     # parametr wywołania rclone filter-from
     $SessionConfig.RcloneFilterFile = ""
     # jeżeli source_filter jest włączone (true)
-    if ($ConfigFileParameters.source_filter) {
+    if ($SourceFilter) {
         # Sprawdzenie istnienia pliku source_filter
         try {
             $SessionConfig.RcloneFilterFile = Get-Item (Join-Path -Path $($ConfigFileInfo.HomeDir) -ChildPath (($($ConfigFileInfo.BaseName))+"."+$default_filter_extension)) -ErrorAction Stop
         } catch {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("Check ConfigFileParameters.source_filter >$($ConfigFileParameters.source_filter)<") -CallStackFrame:(Get-PSCallStack)[0] `
+            $ExitResult_local=$BTExit.Param
+            Write-LogError -LogMessage "Config [source] {source_filter} is set to true, checking the filter file" -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
                 -WriteToHost:$true
@@ -1149,7 +766,7 @@ function ProcessParamRcloneOrIssue {
 
         # sprawdza czy RcloneFilterFile jest plikiem (a nie katalogiem)
         if ($SessionConfig.RcloneFilterFile.PSIsContainer) {
-            $ExitResult_local=$ExitDefinitions.Param
+            $ExitResult_local=$BTExit.Param
             Write-LogError -LogMessage ("SessionConfig.RcloneFilterFile >"+($SessionConfig.RcloneFilterFile)+"< points to a directory, not a file.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -ExitResult:$ExitResult_local `
@@ -1160,56 +777,97 @@ function ProcessParamRcloneOrIssue {
     Write-Log -LogLine ("SessionConfig.RcloneFilterFile: >"+($SessionConfig.RcloneFilterFile)+"<") -WriteToHost:$false
 
     # parametr wywołania rclone track-renames
-    $SessionConfig.RcloneTrackRenames = $ConfigFileParameters.source_renames
+    $SessionConfig.RcloneTrackRenames = $SourceRenames
     Write-Log -LogLine ("SessionConfig.RcloneTrackRenames: >"+($SessionConfig.RcloneTrackRenames)+"<") -WriteToHost:$false
 
     # parametr wywołania rclone iclouddrive-service photos
-    $SessionConfig.RcloneServiceiphotos = $ConfigFileParameters.source_iphotos
+    $SessionConfig.RcloneServiceiphotos = $SourceIphotos
     Write-Log -LogLine ("SessionConfig.RcloneServiceiphotos: >"+($SessionConfig.RcloneServiceiphotos)+"<") -WriteToHost:$false
+
+    # Walidacja destination.destination_system, jeżeli istnieje, musi być stringiem
+    $DestinationSystem = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$DestinationSystem) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'destination' -KeyName 'destination_system' -DefaultValue '' -AllowEmptyValue)) {
+        return $rc
+    }
+
+    # Walidacja destination.destination_storage, jeżeli istnieje, musi być stringiem
+    $DestinationStorage = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$DestinationStorage) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'destination' -KeyName 'destination_storage' -DefaultValue '' -AllowEmptyValue)) {
+        return $rc
+    }
+
+    # Walidacja destination.destination_posix, jeżeli istnieje, musi być booleanem
+    $DestinationPosix = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$DestinationPosix) -ValueType Boolean `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'destination' -KeyName 'destination_posix' -DefaultValue $true)) {
+        return $rc
+    }
+
+    # Walidacja destination.destination_fc, jeżeli istnieje, musi być booleanem
+    $DestinationFC = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$DestinationFC) -ValueType Boolean `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'destination' -KeyName 'destination_fc' -DefaultValue $true)) {
+        return $rc
+    }
+
+    # Walidacja destination.destination_cesd, jeżeli istnieje, musi być booleanem
+    $DestinationCESD = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$DestinationCESD) -ValueType Boolean `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'destination' -KeyName 'destination_cesd' -DefaultValue $true)) {
+        return $rc
+    }
+
+    # Walidacja destination.destination_de, jeżeli istnieje, musi być booleanem
+    $DestinationDE = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$DestinationDE) -ValueType Boolean `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'destination' -KeyName 'destination_de' -DefaultValue $true)) {
+        return $rc
+    }
 
     # RcloneStoragePath budowany z destination_system i destination_storage
     # informacja: parametry wywołania rclone dest-path oraz backup-path są ustawiane później w ProcessRcloneStorageOrIssue
     $SessionConfig.RcloneStoragePath = ""
     $SessionConfig.RcloneStorageLocal = $true   # domyślnie przyjmujemy, że storage jest lokalny
     $SessionConfig.RcloneStoragePOSIX = $false  # lokalny storage nie używa formatu POSIX
-    # destination_system i destination_storage nie moga być jednocześnie puste
-    if (-not ([string]::IsNullOrWhiteSpace($ConfigFileParameters.destination_system))) {
-        $SessionConfig.RcloneStoragePath = $SessionConfig.RcloneStoragePath+($ConfigFileParameters.destination_system)+":"
+    if (-not ([string]::IsNullOrWhiteSpace($DestinationSystem))) {
+        $SessionConfig.RcloneStoragePath = $DestinationSystem+":"
         $SessionConfig.RcloneStorageLocal = $false  # jeżeli podano destination_system to storage nie jest lokalny
-        $SessionConfig.RcloneStoragePOSIX = $ConfigFileParameters.destination_posix
+        $SessionConfig.RcloneStoragePOSIX = $DestinationPosix
     }
-    if (-not ([string]::IsNullOrWhiteSpace($ConfigFileParameters.destination_storage))) {
-        $ConfigFileParameters.destination_storage_expanded = [System.Environment]::ExpandEnvironmentVariables($ConfigFileParameters.destination_storage)
-        Write-Log -LogLine ("ConfigFileParameters.destination_storage_expanded: >"+($ConfigFileParameters.destination_storage_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
-        $SessionConfig.RcloneStoragePath = $SessionConfig.RcloneStoragePath+($ConfigFileParameters.destination_storage_expanded)
+    if (-not ([string]::IsNullOrWhiteSpace($DestinationStorage))) {
+        $DestinationStorageExpanded = [System.Environment]::ExpandEnvironmentVariables($DestinationStorage)
+        Write-Log -LogLine "DestinationStorageExpanded: >$DestinationStorageExpanded<" -WriteToHost:$false -DebugLevel:$true
+        $SessionConfig.RcloneStoragePath = $SessionConfig.RcloneStoragePath+$DestinationStorageExpanded
     }
     # jak nie podano destination_system ani destination_storage, przyjmujemy lokalny BackupDataPath
     if ($SessionConfig.RcloneStoragePath -eq "") {
-        $SessionConfig.RcloneStoragePath = $ConfigFileParameters.BackupDataPath     # przyjmujemy lokalny $ConfigFileParameters.BackupDataPath
+        $SessionConfig.RcloneStoragePath = $BackupCoreConfig.BackupDataPath     # przyjmujemy lokalny $BackupCoreConfig.BackupDataPath
     }
     Write-Log -LogLine ("SessionConfig.RcloneStoragePath: >"+($SessionConfig.RcloneStoragePath)+"<") -WriteToHost:$false
     Write-Log -LogLine ("SessionConfig.RcloneStorageLocal: >"+($SessionConfig.RcloneStorageLocal)+"<") -WriteToHost:$false
     Write-Log -LogLine ("SessionConfig.RcloneStoragePOSIX: >"+($SessionConfig.RcloneStoragePOSIX)+"<") -WriteToHost:$false
 
     # parametr wywołania rclone, fix-case
-    $SessionConfig.RcloneStorageFC = $ConfigFileParameters.destination_fc
+    $SessionConfig.RcloneStorageFC = $DestinationFC
     Write-Log -LogLine ("SessionConfig.RcloneStorageFC: >"+($SessionConfig.RcloneStorageFC)+"<") -WriteToHost:$false
 
     # parametr wywołania rclone, create-empty-src-dirs
-    $SessionConfig.RcloneStorageCESD = $ConfigFileParameters.destination_cesd
+    $SessionConfig.RcloneStorageCESD = $DestinationCESD
     Write-Log -LogLine ("SessionConfig.RcloneStorageCESD: >"+($SessionConfig.RcloneStorageCESD)+"<") -WriteToHost:$false
 
     # parametr wywołania rclone, delete-excluded
-    $SessionConfig.RcloneStorageDE = $ConfigFileParameters.destination_de
+    $SessionConfig.RcloneStorageDE = $DestinationDE
     Write-Log -LogLine ("SessionConfig.RcloneStorageDE: >"+($SessionConfig.RcloneStorageDE)+"<") -WriteToHost:$false
 
     # parametr wywołania rclone, log-file
-    $SessionConfig.RcloneLogFile = Join-Path -Path $BTCommon.LogDir -ChildPath ($default_rclone_log_prefix+"_"+$($ConfigFileInfo.BaseName)+"_$DTSTR"+"_$PID"+".log")
+    $SessionConfig.RcloneLogFile = Join-Path -Path $BTCommon.LogDir -ChildPath ($default_rclone_log_prefix+"_"+$($ConfigFileInfo.BaseName)+"_$DTSTR"+"_$PID"+"."+$default_rclone_log_extension)
     Write-Log -LogLine ("SessionConfig.RcloneLogFile: >"+($SessionConfig.RcloneLogFile)+"<") -WriteToHost:$false
 
     # Sprawdza czy plik log rclone nie jest taki sam jak log skryptu
     if (($SessionConfig.RcloneLogFile) -eq ($BTCommon.LogFile)) {
-        $ExitResult_local=$ExitDefinitions.Param
+        $ExitResult_local=$BTExit.Param
         Write-LogError -LogMessage ("SessionConfig.RcloneLogFile: >"+($SessionConfig.RcloneLogFile)+"< same as BTCommon.LogFile: >"+($($BTCommon.LogFile))+"<.") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
@@ -1217,56 +875,66 @@ function ProcessParamRcloneOrIssue {
         return $ExitResult_local
     }
 
+    # Walidacja rclone.rclone_prog, jeżeli istnieje, musi być stringiem
+    $RcloneProg = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$RcloneProg) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'rclone' -KeyName 'rclone_prog' -DefaultValue "$PSScriptRoot\Utilities\Rclone\rclone.exe")) {
+        return $rc
+    }
+
+    # Walidacja rclone.rclone_config, jeżeli istnieje, musi być stringiem
+    $RcloneConfig = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$RcloneConfig) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'rclone' -KeyName 'rclone_config' -DefaultValue '' -AllowEmptyValue)) {
+        return $rc
+    }
+
+    # Walidacja rclone.rclone_credentials, jeżeli istnieje, musi być stringiem
+    $RcloneCredentials = $null
+    if ($null -ne ($rc = Read-ConfigValue -ValueOutput ([ref]$RcloneCredentials) -ValueType String `
+            -ConfigFileContent $SessionConfig.ConfigFileContent -TableName 'rclone' -KeyName 'rclone_credentials' -DefaultValue '' -AllowEmptyValue)) {
+        return $rc
+    }
+
     #  program rclone
     $SessionConfig.RcloneProgPath = ""
-    # rclone_prog nie może być puste
-    if ( [string]::IsNullOrWhiteSpace($ConfigFileParameters.rclone_prog) ) {
-        $ExitResult_local=$ExitDefinitions.Param
-        Write-LogError -LogMessage ("ConfigFileParameters.rclone_prog is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
-            -ErrorRecord:$null `
+    # czy istnieje rclone_prog
+    try {
+        $RcloneProg = [System.Environment]::ExpandEnvironmentVariables($RcloneProg)
+        Write-Log -LogLine "RcloneProgExpanded: >$RcloneProg<" -WriteToHost:$false -DebugLevel:$true
+        $SessionConfig.RcloneProgPath = Get-Item $RcloneProg -ErrorAction Stop
+    } catch {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage "Check rclone program path >$RcloneProg<" -CallStackFrame:(Get-PSCallStack)[0] `
+            -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local `
             -WriteToHost:$true
         return $ExitResult_local
     }
-     else {
-        # czy istnieje rclone_prog
-        try {
-            $ConfigFileParameters.rclone_prog_expanded = [System.Environment]::ExpandEnvironmentVariables($ConfigFileParameters.rclone_prog)
-            Write-Log -LogLine ("ConfigFileParameters.rclone_prog_expanded: >"+($ConfigFileParameters.rclone_prog_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
-            $SessionConfig.RcloneProgPath = Get-Item $ConfigFileParameters.rclone_prog_expanded -ErrorAction Stop
-        } catch {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("Check ConfigFileParameters.rclone_prog_expanded >$($ConfigFileParameters.rclone_prog_expanded)<") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$_ `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
 
-        # sprawdza czy RcloneProgPath jest plikiem
-        if ($SessionConfig.RcloneProgPath.PSIsContainer) {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("SessionConfig.RcloneProgPath >"+($SessionConfig.RcloneProgPath)+"< points to a directory, not a file.") -CallStackFrame:(Get-PSCallStack)[0] `
-                -ErrorRecord:$null `
-                -ExitResult:$ExitResult_local `
-                -WriteToHost:$true
-            return $ExitResult_local
-        }
+    # sprawdza czy RcloneProgPath jest plikiem
+    if ($SessionConfig.RcloneProgPath.PSIsContainer) {
+        $ExitResult_local=$BTExit.Param
+        Write-LogError -LogMessage ("SessionConfig.RcloneProgPath >"+($SessionConfig.RcloneProgPath)+"< points to a directory, not a file.") -CallStackFrame:(Get-PSCallStack)[0] `
+            -ErrorRecord:$null `
+            -ExitResult:$ExitResult_local `
+            -WriteToHost:$true
+        return $ExitResult_local
     }
     Write-Log -LogLine ("SessionConfig.RcloneProgPath: >"+($SessionConfig.RcloneProgPath)+"<") -WriteToHost:$false
 
     #  parametr wywołania rclone config
     $SessionConfig.RcloneConfigFile = ""
     # jeżeli podane rclone_config
-    if (-not ([string]::IsNullOrWhiteSpace($ConfigFileParameters.rclone_config))) {
+    if (-not ([string]::IsNullOrWhiteSpace($RcloneConfig))) {
         # czy istnieje rclone_config
         try {
-            $ConfigFileParameters.rclone_config_expanded = [System.Environment]::ExpandEnvironmentVariables($ConfigFileParameters.rclone_config)
-            Write-Log -LogLine ("ConfigFileParameters.rclone_config_expanded: >"+($ConfigFileParameters.rclone_config_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
-            $SessionConfig.RcloneConfigFile = Get-Item $ConfigFileParameters.rclone_config_expanded -ErrorAction Stop
+            $RcloneConfig = [System.Environment]::ExpandEnvironmentVariables($RcloneConfig)
+            Write-Log -LogLine "RcloneConfigExpanded: >$RcloneConfig<" -WriteToHost:$false -DebugLevel:$true
+            $SessionConfig.RcloneConfigFile = Get-Item $RcloneConfig -ErrorAction Stop
         } catch {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("Check ConfigFileParameters.rclone_config_expanded >$($ConfigFileParameters.rclone_config_expanded)<") -CallStackFrame:(Get-PSCallStack)[0] `
+            $ExitResult_local=$BTExit.Param
+            Write-LogError -LogMessage "Check rclone config path >$RcloneConfig<" -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
                 -WriteToHost:$true
@@ -1275,7 +943,7 @@ function ProcessParamRcloneOrIssue {
 
         # sprawdza czy RcloneConfigFile jest plikiem
         if ($SessionConfig.RcloneConfigFile.PSIsContainer) {
-            $ExitResult_local=$ExitDefinitions.Param
+            $ExitResult_local=$BTExit.Param
             Write-LogError -LogMessage ("SessionConfig.RcloneConfigFile >"+($SessionConfig.RcloneConfigFile)+"< points to a directory, not a file.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -ExitResult:$ExitResult_local `
@@ -1289,14 +957,14 @@ function ProcessParamRcloneOrIssue {
     $SessionConfig.RcloneConfigPassword = $false
     $SessionConfig.RcloneConfigPlainTextPassword = ""
     # jeżeli podane rclone_credentials
-    if (-not ([string]::IsNullOrWhiteSpace($ConfigFileParameters.rclone_credentials))) {
+    if (-not ([string]::IsNullOrWhiteSpace($RcloneCredentials))) {
         try {
-            $ConfigFileParameters.rclone_credentials_expanded = [System.Environment]::ExpandEnvironmentVariables($ConfigFileParameters.rclone_credentials)
-            Write-Log -LogLine ("ConfigFileParameters.rclone_credentials_expanded: >"+($ConfigFileParameters.rclone_credentials_expanded)+"<") -WriteToHost:$false -DebugLevel:$true
-            $RcloneConfigCredentialsFileData = Import-Clixml -Path $ConfigFileParameters.rclone_credentials_expanded
+            $RcloneCredentials = [System.Environment]::ExpandEnvironmentVariables($RcloneCredentials)
+            Write-Log -LogLine "RcloneCredentialsExpanded: >$RcloneCredentials<" -WriteToHost:$false -DebugLevel:$true
+            $RcloneConfigCredentialsFileData = Import-Clixml -Path $RcloneCredentials
         } catch {
-            $ExitResult_local=$ExitDefinitions.Param
-            Write-LogError -LogMessage ("Load ConfigFileParameters.rclone_credentials_expanded >$($ConfigFileParameters.rclone_credentials_expanded)<") -CallStackFrame:(Get-PSCallStack)[0] `
+            $ExitResult_local=$BTExit.Param
+            Write-LogError -LogMessage "Load rclone credentials from >$RcloneCredentials<" -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
                 -WriteToHost:$true
@@ -1316,7 +984,7 @@ function ProcessParamRcloneOrIssue {
             $SessionConfig.RcloneConfigPassword = $true
 
         } catch {
-            $ExitResult_local=$ExitDefinitions.RcloneConfigCredentials
+            $ExitResult_local=$BTExit.DecodePassword
             Write-LogError -LogMessage ("Get Rclone Config Password") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -1355,7 +1023,7 @@ function ProcessRcloneVersionOrIssue {
                     Write-Log -LogLine ("RcloneOutput is empty") -WriteToHost:$false -DebugLevel:$true
             }
 
-            $ExitResult_local=$ExitDefinitions.RcloneVersion
+            $ExitResult_local=$ScriptExit.RcloneVersion
             Write-LogError -LogMessage ("Execute rclone") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -1372,7 +1040,7 @@ function ProcessRcloneVersionOrIssue {
     }
 
     if ($LASTEXITCODE -ne 0) {
-        $ExitResult_local=$ExitDefinitions.RcloneVersion
+        $ExitResult_local=$ScriptExit.RcloneVersion
         Write-LogError -LogMessage ("Execute rclone: $LASTEXITCODE") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
@@ -1381,7 +1049,7 @@ function ProcessRcloneVersionOrIssue {
     }
 
     if ($RcloneOutput.Count -eq 0) {
-        $ExitResult_local=$ExitDefinitions.RcloneVersion
+        $ExitResult_local=$ScriptExit.RcloneVersion
         Write-LogError -LogMessage ("RcloneOutput is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
@@ -1390,7 +1058,7 @@ function ProcessRcloneVersionOrIssue {
     } else {
         $FirstLine = $RcloneOutput | Select-Object -First 1
         if (-not ($FirstLine -match '^rclone v(.*)')) {
-            $ExitResult_local=$ExitDefinitions.RcloneVersion
+            $ExitResult_local=$ScriptExit.RcloneVersion
             Write-LogError -LogMessage ("Rclone version not recognized: $FirstLine") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -ExitResult:$ExitResult_local `
@@ -1471,7 +1139,7 @@ function ProcessRcloneListingOrIssue {
                     Write-Log -LogLine ("RcloneOutput is empty") -WriteToHost:$false -DebugLevel:$true
             }
 
-            $ExitResult_local=$ExitDefinitions.RcloneListing
+            $ExitResult_local=$ScriptExit.RcloneListing
             Write-LogError -LogMessage ("Execute rclone") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -1499,7 +1167,7 @@ function ProcessRcloneListingOrIssue {
     }
 
     if ($LASTEXITCODE -ne 0) {
-        $ExitResult_local=$ExitDefinitions.RcloneListing
+        $ExitResult_local=$ScriptExit.RcloneListing
         Write-LogError -LogMessage ("Execute rclone: $LASTEXITCODE") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
@@ -1508,7 +1176,7 @@ function ProcessRcloneListingOrIssue {
     }
 
     if ($RcloneOutput.Count -eq 0) {
-        $ExitResult_local=$ExitDefinitions.RcloneListing
+        $ExitResult_local=$ScriptExit.RcloneListing
         Write-LogError -LogMessage ("RcloneOutput is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
@@ -1520,7 +1188,7 @@ function ProcessRcloneListingOrIssue {
             $JsonOutput.Value = ConvertFrom-Json -InputObject $JsonOutputValue -ErrorAction Stop
         } catch {
             # handle invalid JSON
-            $ExitResult_local=$ExitDefinitions.RcloneListing
+            $ExitResult_local=$ScriptExit.RcloneListing
             Write-LogError -LogMessage ("Invalid JSON in Rclone output.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -1543,7 +1211,7 @@ function ProcessRcloneStorageOrIssue {
         try {
             $RcloneStoragePathOnLocal = Get-Item ($SessionConfig.RcloneStoragePath) -ErrorAction Stop
         } catch {
-            $ExitResult_local=$ExitDefinitions.ParamDest
+            $ExitResult_local=$ScriptExit.RcloneStorage
             Write-LogError -LogMessage ("Check RcloneStoragePath directory") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -1553,7 +1221,7 @@ function ProcessRcloneStorageOrIssue {
 
         # sprawdza czy RcloneStoragePathOnLocal jest katalogiem
         if (-not $RcloneStoragePathOnLocal.PSIsContainer) {
-            $ExitResult_local=$ExitDefinitions.ParamDest
+            $ExitResult_local=$ScriptExit.RcloneStorage
             Write-LogError -LogMessage ("RcloneStoragePathOnLocal >"+($RcloneStoragePathOnLocal)+"< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -ExitResult:$ExitResult_local `
@@ -1566,7 +1234,7 @@ function ProcessRcloneStorageOrIssue {
         try {
             $RcloneStorageHomePathOnLocal = Get-Item ((Join-Path -Path $RcloneStoragePathOnLocal -ChildPath $($ConfigFileInfo.BaseName))) -ErrorAction Stop
         } catch {
-            $ExitResult_local=$ExitDefinitions.ParamDest
+            $ExitResult_local=$ScriptExit.RcloneStorage
             Write-LogError -LogMessage ("Check RcloneStorageHomePath directory") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -1576,7 +1244,7 @@ function ProcessRcloneStorageOrIssue {
 
         # sprawdza czy RcloneStorageHomePathOnLocal jest katalogiem
         if (-not $RcloneStorageHomePathOnLocal.PSIsContainer) {
-            $ExitResult_local=$ExitDefinitions.ParamDest
+            $ExitResult_local=$ScriptExit.RcloneStorage
             Write-LogError -LogMessage ("RcloneStorageHomePathOnLocal >"+($RcloneStorageHomePathOnLocal)+"< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -ExitResult:$ExitResult_local `
@@ -1591,7 +1259,7 @@ function ProcessRcloneStorageOrIssue {
         try {
             $SessionConfig.RcloneStorageCurrentPath = Get-Item (Join-Path -Path $($RcloneStorageHomePathOnLocal) -ChildPath $default_storage_current_dir) -ErrorAction Stop
         } catch {
-            $ExitResult_local=$ExitDefinitions.ParamDest
+            $ExitResult_local=$ScriptExit.RcloneStorage
             Write-LogError -LogMessage ("Check $default_storage_current_dir directory") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -1601,7 +1269,7 @@ function ProcessRcloneStorageOrIssue {
 
         # sprawdza czy RcloneStorageCurrentPath jest katalogiem
         if (-not $SessionConfig.RcloneStorageCurrentPath.PSIsContainer) {
-            $ExitResult_local=$ExitDefinitions.ParamDest
+            $ExitResult_local=$ScriptExit.RcloneStorage
             Write-LogError -LogMessage ("SessionConfig.RcloneStorageCurrentPath >"+($SessionConfig.RcloneStorageCurrentPath)+"< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -ExitResult:$ExitResult_local `
@@ -1614,7 +1282,7 @@ function ProcessRcloneStorageOrIssue {
         try {
             $SessionConfig.RcloneStorageArchivePath = Get-Item (Join-Path -Path $($RcloneStorageHomePathOnLocal) -ChildPath $default_storage_archive_dir) -ErrorAction Stop
         } catch {
-            $ExitResult_local=$ExitDefinitions.ParamDest
+            $ExitResult_local=$ScriptExit.RcloneStorage
             Write-LogError -LogMessage ("Check $default_storage_archive_dir directory") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -1624,7 +1292,7 @@ function ProcessRcloneStorageOrIssue {
 
         # sprawdza czy RcloneStorageArchivePath jest katalogiem
         if (-not $SessionConfig.RcloneStorageArchivePath.PSIsContainer) {
-            $ExitResult_local=$ExitDefinitions.ParamDest
+            $ExitResult_local=$ScriptExit.RcloneStorage
             Write-LogError -LogMessage ("SessionConfig.RcloneStorageArchivePath >"+($SessionConfig.RcloneStorageArchivePath)+"< is not a directory.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -ExitResult:$ExitResult_local `
@@ -1657,13 +1325,12 @@ function ProcessRcloneStorageOrIssue {
 
         # sprawdza czy katalog w systemie docelowym istnieje za pomocą rclone
         $JsonOutput = $null
-        $ExitResult_single = ProcessRcloneListingOrIssue -RclonePath $SessionConfig.RcloneStoragePath -MaxDepth 2 -JsonOutput ([ref]$JsonOutput)
-        if ($null -ne $ExitResult_single) {
-            return $ExitResult_single
+        if ($null -ne ($rc = ProcessRcloneListingOrIssue -RclonePath $SessionConfig.RcloneStoragePath -MaxDepth 2 -JsonOutput ([ref]$JsonOutput))) {
+            return $rc
         }
         if ($null -eq $JsonOutput) {
                 # jak katalog nie istnieje
-                $ExitResult_local=$ExitDefinitions.ParamDest
+                $ExitResult_local=$ScriptExit.RcloneStorage
                 Write-LogError -LogMessage ("Check RcloneStoragePath >$($SessionConfig.RcloneStoragePath)< directory does not exist.") -CallStackFrame:(Get-PSCallStack)[0] `
                     -ErrorRecord:$null `
                     -ExitResult:$ExitResult_local `
@@ -1687,7 +1354,7 @@ function ProcessRcloneStorageOrIssue {
                 (($_.Path -eq $ExpectedStorageHomePath) -and ($_.IsDir -eq $true))
             } | Select-Object -First 1
             if ($null -eq $FountStorageHomePath) {
-                $ExitResult_local=$ExitDefinitions.ParamDest
+                $ExitResult_local=$ScriptExit.RcloneStorage
                 Write-LogError -LogMessage ("Check RcloneStoragePath >$($SessionConfig.RcloneStoragePath)< directory >$ExpectedStorageHomePath< does not exist.") -CallStackFrame:(Get-PSCallStack)[0] `
                     -ErrorRecord:$null `
                     -ExitResult:$ExitResult_local `
@@ -1699,7 +1366,7 @@ function ProcessRcloneStorageOrIssue {
                 (($_.Path -eq $ExpectedStorageCurrentPath) -and ($_.IsDir -eq $true))
             } | Select-Object -First 1
             if ($null -eq $FountStorageCurrentPath) {
-                $ExitResult_local=$ExitDefinitions.ParamDest
+                $ExitResult_local=$ScriptExit.RcloneStorage
                 Write-LogError -LogMessage ("Check RcloneStoragePath >$($SessionConfig.RcloneStoragePath)< directory >$ExpectedStorageCurrentPath< does not exist.") -CallStackFrame:(Get-PSCallStack)[0] `
                     -ErrorRecord:$null `
                     -ExitResult:$ExitResult_local `
@@ -1711,7 +1378,7 @@ function ProcessRcloneStorageOrIssue {
                 (($_.Path -eq $ExpectedStorageArchivePath) -and ($_.IsDir -eq $true))
             } | Select-Object -First 1
             if ($null -eq $FountStorageArchivePath) {
-                $ExitResult_local=$ExitDefinitions.ParamDest
+                $ExitResult_local=$ScriptExit.RcloneStorage
                 Write-LogError -LogMessage ("Check RcloneStoragePath >$($SessionConfig.RcloneStoragePath)< directory >$ExpectedStorageArchivePath< does not exist.") -CallStackFrame:(Get-PSCallStack)[0] `
                     -ErrorRecord:$null `
                     -ExitResult:$ExitResult_local `
@@ -1808,7 +1475,7 @@ function ProcessRcloneSyncOrIssue {
                     Write-Log -LogLine ("RcloneOutput is empty") -WriteToHost:$false -DebugLevel:$true
             }
 
-            $ExitResult_local=$ExitDefinitions.RcloneSync
+            $ExitResult_local=$ScriptExit.RcloneSync
             Write-LogError -LogMessage ("Execute rclone") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -1828,7 +1495,7 @@ function ProcessRcloneSyncOrIssue {
     }
 
     if ($LASTEXITCODE -ne 0) {
-        $ExitResult_local=$ExitDefinitions.RcloneSync
+        $ExitResult_local=$ScriptExit.RcloneSync
         Write-LogError -LogMessage ("Execute rclone: $LASTEXITCODE") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local `
@@ -1867,7 +1534,7 @@ function ProcessStatsArchiveOrIssue {
                     # podsumowanie
                     Write-Log -LogLine ("Archive: "+$FilesCount+" (files), "+$DirsCount+" (dirs), "+$TotalBytesStr) -WriteToMail:$true -MailSegment:"Body" -WriteToHost:$true
                 } catch {
-                    $ExitResult_local=$ExitDefinitions.StatsArchive
+                    $ExitResult_local=$ScriptExit.StatsArchive
                     Write-LogError -LogMessage ("Analyze SessionConfig.RcloneStorageArchiveSessionPath >$($SessionConfig.RcloneStorageArchiveSessionPath)<") -CallStackFrame:(Get-PSCallStack)[0] `
                         -ErrorRecord:$_ `
                         -ExitResult:$ExitResult_local `
@@ -1884,9 +1551,8 @@ function ProcessStatsArchiveOrIssue {
 
             # czy został utworzony katalog backup przez rclone
             $JsonOutput = $null
-            $ExitResult_single = ProcessRcloneListingOrIssue -RclonePath $SessionConfig.RcloneStorageArchiveSessionPath -JsonOutput ([ref]$JsonOutput)
-            if ($null -ne $ExitResult_single) {
-                return $ExitResult_single
+            if ($null -ne ($rc = ProcessRcloneListingOrIssue -RclonePath $SessionConfig.RcloneStorageArchiveSessionPath -JsonOutput ([ref]$JsonOutput))) {
+                return $rc
             }
             if ($null -ne $JsonOutput) {
                 try {
@@ -1903,7 +1569,7 @@ function ProcessStatsArchiveOrIssue {
                     # podsumowanie
                     Write-Log -LogLine ("Archive: "+$Files.Count+" (files), "+$Directories.Count+" (dirs), "+$TotalBytesStr) -WriteToMail:$true -MailSegment:"Body" -WriteToHost:$true
                 } catch {
-                    $ExitResult_local=$ExitDefinitions.StatsArchive
+                    $ExitResult_local=$ScriptExit.StatsArchive
                     Write-LogError -LogMessage ("Analyze SessionConfig.RcloneStorageArchiveSessionPath >$($SessionConfig.RcloneStorageArchiveSessionPath)<") -CallStackFrame:(Get-PSCallStack)[0] `
                         -ErrorRecord:$_ `
                         -ExitResult:$ExitResult_local `
@@ -1929,7 +1595,7 @@ function ProcessStatsRcloneLogOrIssue {
         try {
             $SessionConfig.RcloneLogFilePath = Get-Item $SessionConfig.RcloneLogFile -ErrorAction Stop
         } catch {
-            $ExitResult_local=$ExitDefinitions.StatsRcloneLog
+            $ExitResult_local=$ScriptExit.StatsRcloneLog
             Write-LogError -LogMessage ("SessionConfig.RcloneLogFile >$($SessionConfig.RcloneLogFile)< not created.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -1976,7 +1642,7 @@ function ProcessStatsRcloneLogOrIssue {
                 Write-Log -LogLine ("SessionConfig.RcloneLogFile.pattern_transferred_line_no: $found_pattern_transferred_line_no") -WriteToHost:$false -DebugLevel:$true
 
                 if ($found_pattern_transferred_line_no -eq 0) {
-                    $ExitResult_local=$ExitDefinitions.StatsRcloneLog
+                    $ExitResult_local=$ScriptExit.StatsRcloneLog
                     Write-LogError -LogMessage ("Analyze SessionConfig.RcloneLogFile >$($SessionConfig.RcloneLogFile)<: Pattern >$pattern_transferred< not found.") -CallStackFrame:(Get-PSCallStack)[0] `
                         -ErrorRecord:$null `
                         -ExitResult:$ExitResult_local `
@@ -2051,7 +1717,7 @@ function ProcessStatsRcloneLogOrIssue {
                     }
                 }
             } catch {
-                $ExitResult_local=$ExitDefinitions.StatsRcloneLog
+                $ExitResult_local=$ScriptExit.StatsRcloneLog
                 Write-LogError -LogMessage ("Analyze SessionConfig.RcloneLogFile >$($SessionConfig.RcloneLogFile)<") -CallStackFrame:(Get-PSCallStack)[0] `
                     -ErrorRecord:$_ `
                     -ExitResult:$ExitResult_local `
@@ -2146,7 +1812,7 @@ $body = @"
                     Compress-Archive -Path $ItemsToZip -DestinationPath $MailConfig.Attachement -ErrorAction Stop
                 }
             } catch {
-                $ExitResult_local=$ExitDefinitions.MailAttachement
+                $ExitResult_local=$BTExit.MailAttachement
                 Write-LogError -LogMessage ("Prepare mail attachement") -CallStackFrame:(Get-PSCallStack)[0] `
                     -ErrorRecord:$_ `
                     -ExitResult:$ExitResult_local `
@@ -2162,7 +1828,7 @@ $body = @"
             # konwersja blob na SecureString
             $SecurePassword = ConvertTo-SecureString $($MailConfig.MailCredentialsFileData.Password) -ErrorAction Stop
         } catch {
-            $ExitResult_local=$ExitDefinitions.MailCredentials
+            $ExitResult_local=$BTExit.MailCredentials
             Write-LogError -LogMessage ("Mail Credentials") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -2186,7 +1852,7 @@ $body = @"
             }
             Write-Log -LogLine ("Mail sent successfully") -WriteToHost:$false
         } catch {
-            $ExitResult_local=$ExitDefinitions.MailSend
+            $ExitResult_local=$BTExit.MailSend
             Write-LogError -LogMessage ("Send Mail") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local `
@@ -2267,7 +1933,7 @@ function Write-BackupSummary {
             $ExitResults_displayed = $_
             Write-Log -LogLine ("Error: "+$($ExitResults[$ExitResults_displayed]).Code+" "+$($ExitResults[$ExitResults_displayed]).Message) -WriteToMail:$true -MailSegment:"Summary" -WriteToHost:$true
         }
-        $ExitResult_local=$ExitDefinitions.Multiple
+        $ExitResult_local=$BTExit.Multiple
         Write-Log -LogLine ((Get-ModeString)+"Backup failed with Error: "+$($ExitResult_local.Code)+" "+$ExitResult_local.Message+" ("+$ExitResults.count+")"+" "+(Get-SummaryFlagsString)+" (Duration: $(Get-ElapsedDurationString -StartTime $DT))") -WriteToMail:$true -MailSegment:"Summary" -WriteToHost:$true
     }
 
@@ -2284,7 +1950,7 @@ function Write-BackupFinalSummary {
 
     if ($ExitResults.count -eq 0) {
         Write-Log -LogLine ("Finish backup $($ConfigFileInfo.BaseName)"+": Completed successfully") -WriteToMail:$false -WriteToHost:$true
-        $ExitResult_final=$ExitDefinitions.Success
+        $ExitResult_final=$BTExit.Success
     } elseif ($ExitResults.count -eq 1) {
         Write-Log -LogLine ("Finish backup $($ConfigFileInfo.BaseName)"+": Completed with Error: "+$($ExitResults[1]).Code+" "+$($ExitResults[1]).Message) -WriteToMail:$false -WriteToHost:$true
         $ExitResult_final=$ExitResults[1]
@@ -2294,7 +1960,7 @@ function Write-BackupFinalSummary {
                 Write-Log -LogLine ("Error: "+$($ExitResults[$_]).Code+" "+$($ExitResults[$_]).Message) -WriteToMail:$false -WriteToHost:$true
             }
         }
-        $ExitResult_final=$ExitDefinitions.Multiple
+        $ExitResult_final=$BTExit.Multiple
         Write-Log -LogLine ("Finish backup $($ConfigFileInfo.BaseName)"+": Completed with Error: "+$($ExitResult_final.Code)+" "+$ExitResult_final.Message+" ("+$ExitResults.count+")") -WriteToMail:$false -WriteToHost:$true
     }
 
@@ -2304,90 +1970,79 @@ function Write-BackupFinalSummary {
 ### Main script execution starts here
 
 # Wczytuje i waliduje konfigurację backupu, inicjalizuje raportowanie mailowe
-$ExitResult_single = ProcessParamOrIssue
-if ($null -ne $ExitResult_single) {
-    $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+if ($null -ne ($rc = ProcessParamOrIssue)) {
+    $ExitResults[$ExitResults.Count+1] = $rc
 }
 
 # Waliduje konfigurację i parametry wywołania rclone
 # wykonuje się tylko wtedy, gdy nie było wcześniejszych błędów
 if ($ExitResults.count -eq 0) {
-    $ExitResult_single = ProcessParamRcloneOrIssue
-    if ($null -ne $ExitResult_single) {
-        $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+    if ($null -ne ($rc = ProcessParamRcloneOrIssue)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
     }
 }
 
 # Tworzy plik lock koordynatora,
 # wykonuje się tylko wtedy, gdy nie było wcześniejszych błędów
 if ($ExitResults.count -eq 0) {
-    $ExitResult_single = Open-CoordinatorLockFile -Command $Script.CommandPath
-    if ($null -ne $ExitResult_single) {
-        $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+    if ($null -ne ($rc = Open-CoordinatorLockFile -Command $Script.CommandPath)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
     }
 }
 
 # Sprawdza, czy trwa zamykanie systemu lub zostało ono zaplanowane,
 # wykonuje się tylko wtedy, gdy nie było wcześniejszych błędów
 if ($ExitResults.count -eq 0) {
-    $ExitResult_single = Test-ShutdownPending
-    if ($null -ne $ExitResult_single) {
-        $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+    if ($null -ne ($rc = Test-ShutdownPending)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
     }
 }
 
 # Tworzy plik lock dla tej sesji,
 # wykonuje się tylko wtedy, gdy nie było wcześniejszych błędów
 if ($ExitResults.count -eq 0) {
-    $ExitResult_single = Open-SessionLockFile -Command $Script.CommandPath
-    if ($null -ne $ExitResult_single) {
-        $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+    if ($null -ne ($rc = Open-SessionLockFile -Command $Script.CommandPath)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
     }
 }
 
 # Usuwa plik lock koordynatora dla tej sesji
-$ExitResult_single = Close-CoordinatorLockFile
-if ($null -ne $ExitResult_single) {
-    $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+if ($null -ne ($rc = Close-CoordinatorLockFile)) {
+    $ExitResults[$ExitResults.Count+1] = $rc
 }
 
 # Odczytuje wersję rclone,
 # wykonuje się tylko wtedy, gdy nie było wcześniejszych błędów
 if ($ExitResults.count -eq 0) {
-    $ExitResult_single = ProcessRcloneVersionOrIssue
-    if ($null -ne $ExitResult_single) {
-        $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+    if ($null -ne ($rc = ProcessRcloneVersionOrIssue)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
     }
 }
 
 # Sprawdza storage przez rclone,
 # wykonuje się tylko wtedy, gdy nie było wcześniejszych błędów i nie jest to tryb walidacji
 if ( ($ExitResults.count -eq 0) -and (-not $ValidateOnly) ) {
-    $ExitResult_single = ProcessRcloneStorageOrIssue
-    if ($null -ne $ExitResult_single) {
-        $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+    if ($null -ne ($rc = ProcessRcloneStorageOrIssue)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
     }
 }
 
 # Uruchamia synchronizację przez rclone,
 # wykonuje się tylko wtedy, gdy nie było wcześniejszych błędów i nie jest to tryb walidacji
 if ( ($ExitResults.count -eq 0) -and (-not $ValidateOnly) ) {
-    $ExitResult_single = ProcessRcloneSyncOrIssue
-    if ($null -ne $ExitResult_single) {
-        $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+    if ($null -ne ($rc = ProcessRcloneSyncOrIssue)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
     }
 }
 
 # Zbiera statystyki archiwum po wykonaniu backupu
-$ExitResult_single = ProcessStatsArchiveOrIssue
-if ($null -ne $ExitResult_single) {
-    $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+if ($null -ne ($rc = ProcessStatsArchiveOrIssue)) {
+    $ExitResults[$ExitResults.Count+1] = $rc
 }
 
 # Analizuje log rclone i tworzy podsumowanie operacji
-$ExitResult_single = ProcessStatsRcloneLogOrIssue
-if ($null -ne $ExitResult_single) {
-    $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+if ($null -ne ($rc = ProcessStatsRcloneLogOrIssue)) {
+    $ExitResults[$ExitResults.Count+1] = $rc
 }
 
 # Podsumowanie wykonania backupu oraz ustawia temat maila,
@@ -2397,28 +2052,24 @@ $ExitResults_displayed = Write-BackupSummary
 # Wysyła raport mailowy,
 # wykonuje się tylko wtedy, gdy nie jest to tryb walidacji
 if (-not $ValidateOnly) {
-    $ExitResult_single = ProcessMailOrIssue
-    if ($null -ne $ExitResult_single) {
-        $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+    if ($null -ne ($rc = ProcessMailOrIssue)) {
+        $ExitResults[$ExitResults.Count+1] = $rc
     }
 }
 
 # Czyści katalog i pliki tymczasowe dla tej sesji
-$ExitResult_single = Remove-SessionTemporaryDirectory
-if ($null -ne $ExitResult_single) {
-    $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+if ($null -ne ($rc = Remove-SessionTemporaryDirectory)) {
+    $ExitResults[$ExitResults.Count+1] = $rc
 }
 
 # Usuwa plik lock dla tej sesji
-$ExitResult_single = Close-SessionLockFile
-if ($null -ne $ExitResult_single) {
-    $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+if ($null -ne ($rc = Close-SessionLockFile)) {
+    $ExitResults[$ExitResults.Count+1] = $rc
 }
 
 # Wysyła raport mailowy na output
-$ExitResult_single = ProcessMailOutputOrIssue
-if ($null -ne $ExitResult_single) {
-    $ExitResults[$ExitResults.Count+1] = $ExitResult_single
+if ($null -ne ($rc = ProcessMailOutputOrIssue)) {
+    $ExitResults[$ExitResults.Count+1] = $rc
 }
 
 # Ostateczne podsumowanie wykonania backupu po wysłaniu raportu mailowego i czyszczeniu plików tymczasowych,

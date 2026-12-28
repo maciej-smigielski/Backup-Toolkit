@@ -41,7 +41,7 @@ param(
 try {
 
 # Wersja skryptu
-$ScriptVersion = "26.11.02.0"
+$ScriptVersion = "26.12.28.0"
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -81,15 +81,9 @@ catch {
 # Inicjalizacja modułu BT.Common
 $null = Initialize-BTCommon -DebugMode:$DebugMode -DebugToConsole:$true -ApplicationTitle:$Script.BaseName
 
-# Definicje kodów wyjścia i odpowiadających im komunikatów błędów
-$ExitDefinitions = @{
-    Success = @{ Code = 0; Message = "Completed successfully" }                             # Zakończono pomyślnie
-    Unhandled = @{ Code = 1; Message = "Unhandled exception" }                              # Nieobsłużony wyjątek, proces zatrzymany, w write-error wartość Code i Message wpisane jawnie 
-    General = @{ Code = 101; Message = "General error, process stopped" }                   # Ogólny błąd, proces zatrzymany
-    Param = @{ Code = 102; Message = "Configuration parameter error, process stopped" }     # Błąd parametru, proces zatrzymany
-    MailCredentials = @{ Code = 103; Message = "Mail credentials error, process stopped" }  # Błąd odczytu poświadczeń, proces zatrzymany
-    MailSend = @{ Code = 104; Message = "Mail send error, process stopped" }                # Błąd wysyłki maila, proces zatrzymany
-}
+# Definicje lokalnych kodów wyjścia skryptu i odpowiadających im komunikatów błędów, numeracja wspólna z $BTExit (BT.Common)
+# $ScriptExit = @{
+# }
 
 # Script information
 Write-Log -LogLine ("Script.CommandPath: >$($Script.CommandPath)<") -DebugLevel:$true
@@ -109,7 +103,7 @@ Write-Log -LogLine ("Arg.DebugMode: >$($DebugMode)<") -DebugLevel:$true
 
 # Sprawdzenie parametrów
 if ( ([string]::IsNullOrWhiteSpace($ConfigFile)) -or ([string]::IsNullOrWhiteSpace($MailTo)) -or ([string]::IsNullOrWhiteSpace($Subject)) -or ([string]::IsNullOrWhiteSpace($Body)) )  {
-    $ExitResult_local=$ExitDefinitions.General
+    $ExitResult_local=$BTExit.General
     Write-LogError -LogMessage "One or more required parameters are empty." -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -140,7 +134,7 @@ foreach ($Address in $MailConfig.MailTo) {
 # Wyświeta liczbę adresów
 Write-Log -LogLine ("MailTo.Address.Count: >"+$AddressCount+"<") -DebugLevel:$true
 if ($AddressCount -eq 0) {
-    $ExitResult_local=$ExitDefinitions.Param
+    $ExitResult_local=$BTExit.MailRecipients
     Write-LogError -LogMessage "MailTo contains no valid recipients." -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$null `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -152,7 +146,7 @@ if ($AddressCount -eq 0) {
 try {
     $MailConfig.MailCredentialsFileData = Import-Clixml -Path $ConfigFile
 } catch {
-    $ExitResult_local=$ExitDefinitions.Param
+    $ExitResult_local=$BTExit.CredentialsFileRead
     Write-LogError -LogMessage "Load ConfigFile." -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$_ `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -169,7 +163,7 @@ try {
     # konwersja blob na SecureString
     $SecurePassword = ConvertTo-SecureString $($MailConfig.MailCredentialsFileData.Password) -ErrorAction Stop
 } catch {
-    $ExitResult_local=$ExitDefinitions.MailCredentials
+    $ExitResult_local=$BTExit.DecodePassword
     Write-LogError -LogMessage "Mail Credentials." -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$_ `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -187,7 +181,7 @@ try {
     Send-MailMessage -From $($MailConfig.MailCredentialsFileData.From) -To $($MailConfig.MailTo) -Subject $Subject -Body $body -SmtpServer $($MailConfig.MailCredentialsFileData.smtpServer) -Port $($MailConfig.MailCredentialsFileData.Port) -UseSsl:$($MailConfig.MailCredentialsFileData.useSSL) -Credential $credentials -Encoding $utf8 -ErrorAction Stop
     Write-Log -LogLine ("Mail sent successfully") -WriteToHost:$true
 } catch {
-    $ExitResult_local=$ExitDefinitions.MailSend
+    $ExitResult_local=$BTExit.MailSend
     Write-LogError -LogMessage "Send Mail." -CallStackFrame:(Get-PSCallStack)[0] `
         -ErrorRecord:$_ `
         -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -195,7 +189,7 @@ try {
     Exit $($ExitResult_local.Code)
 }
 
-return $($ExitDefinitions.Success).Code
+return $($BTExit.Success).Code
 
 } catch {
     # Wyświetla nieobsłużony wyjątek, jeśli wystąpił w bloku try-catch

@@ -221,18 +221,24 @@ The wrapper logs `Rclone executed successfully.` when an rclone command exits wi
 
 ## Exit / Error Handling
 
-Internal exit codes used by the script:
+Process exit codes:
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Completed successfully — the user quit the menu after any number of actions. |
+| `0` | Normal termination — the user cancelled file selection or quit the menu. |
 | `1` | Unhandled exception. |
 | `101` | General startup error. Missing `rclone.exe` or `BT-File-Get-Password.cmd` stops the script. |
-| `121` | Read or configuration-file validation error, such as an empty file name, unsupported extension, missing file, or a path that points to a directory. The error is reported and file selection is shown again. |
-| `122` | Configuration-file write error, such as failure to create the selected file. The error is reported and file selection is shown again. |
-| `123` | Rclone command error. The failure and rclone's exit code are logged; the menu remains active and the wrapper does not return `123` as its own exit code. |
 
-Handled validation and action errors are formatted by `Write-LogError` and written to the console. Read and write errors while selecting or creating a configuration return the user to file selection; rclone action errors leave the menu active. These handled log messages are not themselves written to the PowerShell error stream. Unexpected exceptions reach the top-level handler described below and are emitted with `Write-Error`.
+Handled errors are reported without ending the process:
+
+| Code | Symbol | Meaning |
+| --- | --- | --- |
+| `131` | `CredentialsFileRead` | Unable to check whether the companion credentials file exists. A missing file alone is not an error. |
+| `601` | `RcloneLaunch` | PowerShell caught an exception while invoking rclone. The menu stays active. |
+| `602` | `RcloneConfigRead` | Unable to validate or read the configuration file, including checking whether it is encrypted. |
+| `603` | `RcloneConfigWrite` | Unable to create or overwrite the selected configuration file. |
+
+Read and write errors while selecting or creating a configuration return the user to file selection. These handled errors are reported through `Write-LogError`, not through the PowerShell error stream. Unexpected exceptions reach the top-level handler described below and are emitted with `Write-Error`.
 
 The entire script body is wrapped in a top-level `try` / `catch` block. Any exception that is not handled by the inner error paths is caught by that outer handler, which emits the following line via `Write-Error`:
 
@@ -240,9 +246,9 @@ The entire script body is wrapped in a top-level `try` / `catch` block. Any exce
 Error: (1)[<script>:<line>/<caller>:<line>] Unhandled exception: <message>
 ```
 
-Because it is written with `Write-Error`, PowerShell signals the failure on the error stream and sets `$LASTEXITCODE` / `%ERRORLEVEL%` to `1`. This is the fallback path for unexpected runtime errors that are not covered by the dedicated exit codes above; reaching this handler immediately terminates script execution.
+Because the script sets `$ErrorActionPreference = 'Stop'`, this `Write-Error` is terminating. When launched through the CMD wrapper, PowerShell exits with `1` and the wrapper propagates it.
 
-Non-zero exit codes returned by `rclone` itself (e.g. wrong password, corrupted configuration, unreachable remote) are logged but **do not** stop the wrapper — the interactive menu is redisplayed.
+Non-zero exit codes returned by `rclone` itself (e.g. wrong password, corrupted configuration, unreachable remote) are logged as rclone's own codes, not as `601`. They do not stop the wrapper.
 
 ---
 
@@ -287,4 +293,5 @@ Non-zero exit codes returned by `rclone` itself (e.g. wrong password, corrupted 
 - [BT-File-Credentials](./BT-File-Credentials.md)
 - [BT-File-Get-Password](./BT-File-Get-Password.md)
 - [BT-Backup](./BT-Backup.md)
+- [BT-Backup Recipes](./BT-Backup-Recipes.md)
 - [Glossary](./Glossary.md)

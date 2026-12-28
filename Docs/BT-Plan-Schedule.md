@@ -277,5 +277,6 @@ Because it is written with `Write-Error`, PowerShell signals the failure on the 
 - [Components](./Components.md)
 - [BT-Plan](./BT-Plan.md)
 - [BT-Backup](./BT-Backup.md)
+- [BT-Backup Recipes](./BT-Backup-Recipes.md)
 - [BT-Shutdown](./BT-Shutdown.md)
 - [Glossary](./Glossary.md)

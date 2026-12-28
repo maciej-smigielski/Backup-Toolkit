@@ -205,19 +205,23 @@ Serialization uses `Export-Clixml` / `Import-Clixml`.
 
 ## Exit / Error Handling
 
-Internal error codes used by the script:
+Process exit codes:
 
 | Code | Meaning |
 | --- | --- |
 | `0` | Completed successfully |
 | `1` | Unhandled exception |
-| `101` | General error, process stopped |
-| `121` | Read error |
-| `122` | Write error |
-| `123` | Failed to decode password |
-| `124` | Password is empty |
 
-Handled credential errors use `BT.Common`'s `Write-LogError` helper and are shown in message dialogs. Unexpected exceptions reach the top-level handler below and are emitted with `Write-Error` on the PowerShell error stream.
+Handled credential errors are shown in message dialogs, not used as process exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| `131` | Unable to load the credential file or its `FileType` is missing or incorrect. |
+| `132` | Unable to save the credential file. |
+| `133` | Failed to decode the stored password. |
+| `134` | Password is empty. |
+
+Unexpected exceptions reach the top-level handler below and are emitted with `Write-Error` on the PowerShell error stream.
 
 The entire script body is wrapped in a top-level `try` / `catch` block. Any exception that is not handled by the inner error paths is caught by that outer handler, which emits the following line via `Write-Error`:
 
@@ -270,4 +274,5 @@ Because the script sets `$ErrorActionPreference = 'Stop'`, this `Write-Error` ra
 - [BT-Mail-Credentials](./BT-Mail-Credentials.md)
 - [BT-Rclone-Config](./BT-Rclone-Config.md)
 - [BT-Backup](./BT-Backup.md)
+- [BT-Backup Recipes](./BT-Backup-Recipes.md)
 - [Glossary](./Glossary.md)

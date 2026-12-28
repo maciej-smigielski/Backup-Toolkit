@@ -4,7 +4,7 @@ Command-line helper that reads a `BT-File-Credentials` file, decrypts the stored
 
 Decryption is bound to the Windows user and machine that created the credential file — if the file is executed on another host or under another user, decryption fails and the password is **not** returned.
 
-The utility is a **non-interactive console script**: it takes a credential file path, prints the decrypted password on `stdout` and returns a numeric exit code. It has no window, no prompts and no user interaction.
+The utility is a **non-interactive console script**: it takes a credential file path and prints the decrypted password on success. Some failures report an error code in the output without setting a non-zero process exit code.
 
 Part of the **Backup-Toolkit** — a PowerShell-based backup automation platform for Windows.
 
@@ -53,7 +53,7 @@ No Windows Forms, no network access and no elevated privileges are required.
 4. The stored `Password` blob is converted back to a `SecureString` via `ConvertTo-SecureString` (DPAPI).
 5. The `SecureString` is marshalled to a plain-text string.
 6. The plain-text password is written to standard output (`Write-Host`).
-7. The script returns an exit code indicating success or the type of failure.
+7. If reading or decoding fails, the script prints an error and returns the corresponding code as output rather than calling `exit`.
 
 The script does **not** modify the credential file and does **not** cache the password anywhere on disk.
 
@@ -71,7 +71,7 @@ The script does **not** modify the credential file and does **not** cache the pa
 
 ### `-Debug`
 
-Enables verbose diagnostic output on the console (script metadata, arguments, loaded fields). The decrypted password is always written on the last output line regardless of this flag.
+Enables verbose diagnostic output on the console (script metadata, arguments, loaded fields). On success, the password is the last non-empty output line.
 
 ```powershell
 ./BT-File-Get-Password.ps1 -ConfigFile ".\example.BT-File-Credentials" -Debug
@@ -92,10 +92,12 @@ The plain-text password is printed on `stdout`.
 ### Capture the password into a variable
 
 ```powershell
-$password = ./BT-File-Get-Password.ps1 -ConfigFile ".\example.BT-File-Credentials"
+$password = .\BT-File-Get-Password.cmd -ConfigFile ".\example.BT-File-Credentials"
 ```
 
-On success `$password` contains the decrypted password. On failure the script writes an error line to the host and returns a non-zero exit code — check `$LASTEXITCODE` before using the value.
+On success, `$password` contains the decrypted password. On failure, it may contain an error message instead, even when `$LASTEXITCODE` is `0`. Before using the value, check `$LASTEXITCODE` and look for an `Error: (<code>)[...]` line. If that line is followed by `131` or `133`, the number is the error code, not the password.
+
+Calling the PowerShell script directly does not capture `Write-Host` output in a normal pipeline assignment.
 
 ### Call from a CMD wrapper or scheduled task
 
@@ -109,13 +111,13 @@ The `.cmd` wrapper simply forwards all arguments to the PowerShell script with `
 
 ## Output
 
-The script produces text on the standard PowerShell output stream:
+The script writes messages to the console with `Write-Host`. When launched through the CMD wrapper, these messages are visible in the captured process output:
 
 | When | Content |
 | --- | --- |
 | Success | The decrypted password as a single plain-text line. |
 | Debug mode | Additional diagnostic lines (script path, version, arguments, loaded `File` field) before the password. |
-| Failure | An `Error: (<code>)[<line>] <message>; <details>` line describing the failure. |
+| Handled failure | An `Error: (<code>)[<line>] <message>; <details>` line. On read or decode failure the numeric code also follows as script output. |
 
 There is **no GUI, no prompt, no confirmation dialog** — the script is designed to be embedded in pipelines and scheduled jobs.
 
@@ -123,17 +125,17 @@ There is **no GUI, no prompt, no confirmation dialog** — the script is designe
 
 ## Exit / Error Handling
 
-Internal exit codes used by the script:
+Exit codes are listed below.
 
-| Code | Meaning |
-| --- | --- |
-| `0` | Completed successfully — the password was written to standard output. |
-| `1` | Unhandled exception. |
-| `101` | General error, process stopped (e.g. `-ConfigFile` parameter is empty). |
-| `102` | Parameter error, process stopped (e.g. the credential file cannot be loaded by `Import-Clixml`). |
-| `103` | Credentials error, process stopped (the stored password cannot be decrypted — usually because the file was created by a different user or on a different host). |
+| Code | Where it appears | Meaning |
+| --- | --- | --- |
+| `0` | Process exit code | The script ended without calling `exit` or throwing a terminating error. This includes both success and the handled failures below. |
+| `1` | Process exit code | Unhandled exception. |
+| `101` | Process exit code | `General`: the `-ConfigFile` parameter is empty. |
+| `131` | Error message and script output | `CredentialsFileRead`: unable to load the credential file with `Import-Clixml`. |
+| `133` | Error message and script output | `DecodePassword`: unable to decrypt the stored password, for example if the file was created by a different user or on a different host. |
 
-Handled failures are formatted by `BT.Common`'s `Write-LogError`, written to the host, and returned with the documented exit code. They are not emitted to the PowerShell error stream. Unexpected exceptions reach the top-level handler below and are emitted with `Write-Error`.
+Handled failures are formatted by `BT.Common`'s `Write-LogError` and are not emitted to the PowerShell error stream. Unexpected exceptions reach the top-level handler below and are emitted with `Write-Error`.
 
 The entire script body is wrapped in a top-level `try` / `catch` block. Any exception that is not handled by the inner error paths is caught by that outer handler, which emits the following line via `Write-Error`:
 
@@ -141,7 +143,7 @@ The entire script body is wrapped in a top-level `try` / `catch` block. Any exce
 Error: (1)[<script>:<line>/<caller>:<line>] Unhandled exception: <message>
 ```
 
-Because it is written with `Write-Error`, PowerShell signals the failure on the error stream and sets `$LASTEXITCODE` / `%ERRORLEVEL%` to `1`. This is the fallback path for unexpected runtime errors that are not covered by the dedicated exit codes above; reaching this handler immediately terminates script execution.
+Because the script sets `$ErrorActionPreference = 'Stop'`, this `Write-Error` is terminating. When launched through the CMD wrapper, PowerShell exits with `1` and the wrapper propagates it.
 
 ---
 
@@ -161,9 +163,8 @@ Because it is written with `Write-Error`, PowerShell signals the failure on the 
 - Always call the script under the same Windows user and on the same host that created the credential file.
 - Do not persist the decrypted password to disk — pass it directly to the consuming command and discard the variable as soon as possible.
 - Store `BT-File-Credentials` files in a dedicated folder with restricted NTFS ACLs (e.g. `Credentials/`).
-- Redirect only the last output line to the consumer when running with `-Debug`, so that diagnostic messages are not mistaken for the password.
-- Check `$LASTEXITCODE` (PowerShell) or `%ERRORLEVEL%` (CMD) after every invocation and treat any non-zero value as a hard failure.
-- Do not copy credential files between machines — `BT-File-Get-Password` will return a non-zero exit code.
+- If running with `-Debug`, pass only the last non-empty output line to the consumer, and only after confirming there was no error message and the process exited with `0`.
+- Do not copy credential files between machines: a decryption failure is reported as `133` in the output, even if the process exits with `0`.
 
 ---
 

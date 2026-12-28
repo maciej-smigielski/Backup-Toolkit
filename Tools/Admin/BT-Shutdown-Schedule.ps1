@@ -58,7 +58,7 @@ param(
 try {
 
 # Script version
-$ScriptVersion = "26.11.02.0"
+$ScriptVersion = "26.12.28.0"
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'

@@ -31,7 +31,7 @@ param(
 try {
 
 # Wersja skryptu
-$ScriptVersion = "26.11.02.0"
+$ScriptVersion = "26.12.28.0"
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -74,14 +74,12 @@ catch {
 # Inicjalizacja modułu BT.Common
 $null = Initialize-BTCommon -DebugMode:$DebugMode -DebugToConsole:$true -ApplicationTitle:$Script.BaseName
 
-# Definicje kodów wyjścia i odpowiadających im komunikatów błędów
-$ExitDefinitions = @{
-    Success = @{ Code = 0; Message = "Completed successfully" }                     # Zakończono pomyślnie
-    Unhandled = @{ Code = 1; Message = "Unhandled exception" }                      # Nieobsłużony wyjątek, proces zatrzymany, w write-error wartość Code i Message wpisane jawnie 
-    General = @{ Code = 101; Message = "General error, process stopped" }           # Ogólny błąd, proces zatrzymany
-    Read = @{ Code = 121; Message = "Read error" }                                  # Błąd odczytu
-    Write = @{ Code = 122; Message = "Write error" }                                # Błąd zapisu
-    Rclone = @{ Code = 123; Message = "Rclone error" }                              # Błąd rclone
+# Definicje lokalnych kodów wyjścia skryptu i odpowiadających im komunikatów błędów, numeracja wspólna z $BTExit (BT.Common)
+# Zakres kodów lokalnych skryptu: 600-609
+$ScriptExit = @{
+    RcloneLaunch = @{ Code = 601; Message = "Unable to launch rclone" }             # Nie udało się uruchomić rclone
+    RcloneConfigRead = @{ Code = 602; Message = "Rclone config file read error" }   # Błąd odczytu/walidacji pliku konfiguracji rclone
+    RcloneConfigWrite = @{ Code = 603; Message = "Rclone config file write error" } # Błąd zapisu pliku konfiguracji rclone
 }
 
 # Domyślne wartości dla katalogów i prefiksów
@@ -155,7 +153,7 @@ function Initialize-RcloneConfigEnvironment {
     try {
         $RcloneConfigGeneral.RcloneProgPath = Get-Item "$PSScriptRoot\Utilities\Rclone\rclone.exe" -ErrorAction Stop
     } catch {
-        $ExitResult_local=$ExitDefinitions.General
+        $ExitResult_local=$BTExit.General
         Write-LogError -LogMessage "Check RcloneProgPath." -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -168,7 +166,7 @@ function Initialize-RcloneConfigEnvironment {
     try {
         $RcloneConfigGeneral.RcloneGetPasswordPath = Get-Item "$PSScriptRoot\BT-File-Get-Password.cmd" -ErrorAction Stop
     } catch {
-        $ExitResult_local=$ExitDefinitions.General
+        $ExitResult_local=$BTExit.General
         Write-LogError -LogMessage "Check RcloneGetPasswordPath." -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -208,7 +206,7 @@ function Initialize-RcloneConfigFile {
         $CRData.ConfigFile.Extension = [System.IO.Path]::GetExtension($CRName)
         Write-Log -LogLine ("ConfigFile.Extension: >$($CRData.ConfigFile.Extension)<") -DebugLevel:$true
     } catch {
-        $ExitResult_local=$ExitDefinitions.Read
+        $ExitResult_local=$ScriptExit.RcloneConfigRead
         Write-LogError -LogMessage ("Check ConfigFile >$CRName<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -218,7 +216,7 @@ function Initialize-RcloneConfigFile {
 
     # Sprawdzenie BaseName, nazwa pliku config bez rozszerzenia, nie moze być pusta
     if ([string]::IsNullOrWhiteSpace($($CRData.ConfigFile.BaseName))) {
-        $ExitResult_local=$ExitDefinitions.Read
+        $ExitResult_local=$ScriptExit.RcloneConfigRead
         Write-LogError -LogMessage ("BaseName in ConfigFile >$CRName< is empty.") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -229,7 +227,7 @@ function Initialize-RcloneConfigFile {
     # Sprawdzenie rozszerzenia, musi być równa nazwie skryptu $default_rclone_config_extension
     # porównanie w wersji uppercase, aby zaakceptować różne wielkości liter
     if ($($CRData.ConfigFile.Extension).ToUpperInvariant() -ne (("."+$($default_rclone_config_extension)).ToUpperInvariant())) {
-        $ExitResult_local=$ExitDefinitions.Read
+        $ExitResult_local=$ScriptExit.RcloneConfigRead
         Write-LogError -LogMessage ("Extension in ConfigFile >$CRName< must be >.$default_rclone_config_extension<.") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -243,7 +241,7 @@ function Initialize-RcloneConfigFile {
         try {
             $CRData.ConfigFilePath = New-Item -Path $CRName -ItemType File -Force -ErrorAction Stop
         } catch {
-            $ExitResult_local=$ExitDefinitions.Write
+            $ExitResult_local=$ScriptExit.RcloneConfigWrite
             Write-LogError -LogMessage ("Unable to create ConfigFile >$CRName<") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -255,7 +253,7 @@ function Initialize-RcloneConfigFile {
         try {
             $CRData.ConfigFilePath = Get-Item $CRName -ErrorAction Stop
         } catch {
-            $ExitResult_local=$ExitDefinitions.Read
+            $ExitResult_local=$ScriptExit.RcloneConfigRead
             Write-LogError -LogMessage ("Check ConfigFile >$CRName<") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -265,7 +263,7 @@ function Initialize-RcloneConfigFile {
 
         # Sprawdzenie czy podana ścieżka do pliku rclone config wskazuje na plik (a nie katalog)
         if ($CRData.ConfigFilePath.PSIsContainer) {
-            $ExitResult_local=$ExitDefinitions.Read
+            $ExitResult_local=$ScriptExit.RcloneConfigRead
             Write-LogError -LogMessage ("Parameter ConfigFile >$($CRData.ConfigFilePath)< points to a directory, not a file.") -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -280,7 +278,7 @@ function Initialize-RcloneConfigFile {
         $EncryptionHeaderMatches = @(Select-String -LiteralPath $($CRData.ConfigFilePath) -Pattern '^RCLONE_ENCRYPT_V\d+:' -ErrorAction Stop)
         $CRData.ConfigFile.IsEncrypted = ($EncryptionHeaderMatches.Count -eq 1)
     } catch {
-        $ExitResult_local=$ExitDefinitions.Read
+        $ExitResult_local=$ScriptExit.RcloneConfigRead
         Write-LogError -LogMessage ("Unable to check encryption of ConfigFile >$CRName<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -302,7 +300,7 @@ function Initialize-RcloneConfigFile {
     } catch [System.Management.Automation.ItemNotFoundException] {
         Write-Log -LogLine ("Credentials File: >$($CRData.CredentialsFile.FileName)< Not Exist") -DebugLevel:$true
     } catch {
-        $ExitResult_local=$ExitDefinitions.Read
+        $ExitResult_local=$BTExit.CredentialsFileRead
         Write-LogError -LogMessage ("Unable to check existence of Credentials File: >$($CRData.CredentialsFile.FileName)<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -319,7 +317,7 @@ function Update-RcloneConfigFile {
         $EncryptionHeaderMatches = @(Select-String -LiteralPath $($RcloneConfigFileData.ConfigFilePath) -Pattern '^RCLONE_ENCRYPT_V\d+:' -ErrorAction Stop)
         $RcloneConfigFileData.ConfigFile.IsEncrypted = ($EncryptionHeaderMatches.Count -eq 1)
     } catch {
-        $ExitResult_local=$ExitDefinitions.Read
+        $ExitResult_local=$ScriptExit.RcloneConfigRead
         Write-LogError -LogMessage ("Unable to check encryption of ConfigFile >$RcloneConfigFileData.ConfigFilePath<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -350,7 +348,7 @@ function Invoke-EncryptConfigAction {
         try {
         & "$($RcloneConfigGeneral.RcloneProgPath)" @RcloneCommandArgs
         } catch {
-                $ExitResult_local=$ExitDefinitions.Rclone
+                $ExitResult_local=$ScriptExit.RcloneLaunch
                 Write-LogError -LogMessage "Execute rclone config encryption set action." -CallStackFrame:(Get-PSCallStack)[0] `
                     -ErrorRecord:$_ `
                     -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -386,7 +384,7 @@ function Invoke-DecryptConfigAction {
         try {
         & "$($RcloneConfigGeneral.RcloneProgPath)" @RcloneCommandArgs
         } catch {
-                $ExitResult_local=$ExitDefinitions.Rclone
+                $ExitResult_local=$ScriptExit.RcloneLaunch
                 Write-LogError -LogMessage "Execute rclone config encryption remove action." -CallStackFrame:(Get-PSCallStack)[0] `
                     -ErrorRecord:$_ `
                     -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -420,7 +418,7 @@ function Invoke-ConfigAction {
     try {
     & "$($RcloneConfigGeneral.RcloneProgPath)" @RcloneCommandArgs
     } catch {
-            $ExitResult_local=$ExitDefinitions.Rclone
+            $ExitResult_local=$ScriptExit.RcloneLaunch
             Write-LogError -LogMessage "Execute rclone config action." -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$_ `
                 -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -454,7 +452,7 @@ function Invoke-GuiAction {
         try {
         & "$($RcloneConfigGeneral.RcloneProgPath)" @RcloneCommandArgs
         } catch {
-                $ExitResult_local=$ExitDefinitions.Rclone
+                $ExitResult_local=$ScriptExit.RcloneLaunch
                 Write-LogError -LogMessage "Execute rclone GUI action." -CallStackFrame:(Get-PSCallStack)[0] `
                     -ErrorRecord:$_ `
                     -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -589,7 +587,7 @@ if (-not $StopApp) {
 }
 
 write-Log -LogLine ("Script completed successfully.") -WriteToHost:$true
-return $($ExitDefinitions.Success).Code
+return $($BTExit.Success).Code
 
 } catch {
     # Wyświetla nieobsłużony wyjątek, jeśli wystąpił w bloku try-catch

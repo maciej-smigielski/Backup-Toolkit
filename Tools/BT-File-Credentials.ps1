@@ -34,7 +34,7 @@ param(
 try {
 
 # Wersja skryptu
-$ScriptVersion = "26.11.02.0"
+$ScriptVersion = "26.12.28.0"
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -77,16 +77,9 @@ catch {
 # Inicjalizacja modułu BT.Common
 $null = Initialize-BTCommon -DebugMode:$DebugMode -DebugToConsole:$true -ApplicationTitle:$Script.BaseName
 
-# Definicje kodów wyjścia i odpowiadających im komunikatów błędów
-$ExitDefinitions = @{
-    Success = @{ Code = 0; Message = "Completed successfully" }                     # Zakończono pomyślnie
-    Unhandled = @{ Code = 1; Message = "Unhandled exception" }                      # Nieobsłużony wyjątek, proces zatrzymany, w write-error wartość Code i Message wpisane jawnie 
-    General = @{ Code = 101; Message = "General error, process stopped" }           # Ogólny błąd, proces zatrzymany
-    Read = @{ Code = 121; Message = "Read error" }                                  # Błąd odczytu
-    Write = @{ Code = 122; Message = "Write error" }                                # Błąd zapisu
-    DecodePassword = @{ Code = 123; Message = "Failed to decode password" }         # Błąd dekodowania hasła
-    EmptyPassword = @{ Code = 124; Message = "Password is empty" }                  # Hasło jest puste
-}
+# Definicje lokalnych kodów wyjścia skryptu i odpowiadających im komunikatów błędów, numeracja wspólna z $BTExit (BT.Common)
+# $ScriptExit = @{
+# }
 
 # wartości domyślne dla pliku credentials
 $default_credentials_prefix = "NoName"
@@ -149,7 +142,7 @@ function save-data {
     try {
         $CFData | Export-Clixml -Path $CFName
     } catch {
-        $ExitResult_local=$ExitDefinitions.Write
+        $ExitResult_local=$BTExit.CredentialsFileWrite
         Write-LogError -LogMessage ("Unable to save >$CFName<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -169,7 +162,7 @@ function import-data {
     try {
         $CFDataImported = Import-Clixml -Path $CFName
     } catch {
-        $ExitResult_local=$ExitDefinitions.Read
+        $ExitResult_local=$BTExit.CredentialsFileRead
         Write-LogError -LogMessage ("Unable to load >$CFName<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$_ `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -178,7 +171,7 @@ function import-data {
     }
 
     if ( ($null -eq $CFDataImported.PSObject.Properties['FileType']) -or ($($CFDataImported.FileType) -ne $($CredentialsEmptyData.FileType)) ) {
-        $ExitResult_local=$ExitDefinitions.Read
+        $ExitResult_local=$BTExit.CredentialsFileRead
         Write-LogError -LogMessage ("Missing or incorrect FileType definition in >$CFName<") -CallStackFrame:(Get-PSCallStack)[0] `
             -ErrorRecord:$null `
             -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -320,7 +313,7 @@ function edit-data {
                     [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($SecurePassword)
                 )
             } catch {
-                $ExitResult_local=$ExitDefinitions.DecodePassword
+                $ExitResult_local=$BTExit.DecodePassword
                 Write-LogError -LogMessage "Unable to decode password." -CallStackFrame:(Get-PSCallStack)[0] `
                     -ErrorRecord:$_ `
                     -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -328,7 +321,7 @@ function edit-data {
                 $passwordDecoded = $false
             }
         } else {
-            $ExitResult_local=$ExitDefinitions.EmptyPassword
+            $ExitResult_local=$BTExit.EmptyPassword
             Write-LogError -LogMessage "" -CallStackFrame:(Get-PSCallStack)[0] `
                 -ErrorRecord:$null `
                 -ExitResult:$ExitResult_local -IncludeErrorMessage:$true `
@@ -541,7 +534,7 @@ do {
 } while (-not $StopApp)
 
 Write-Log -LogLine ("Info: Finish") -DebugLevel:$true
-return $($ExitDefinitions.Success).Code
+return $($BTExit.Success).Code
 
 } catch {
     # Wyświetla nieobsłużony wyjątek, jeśli wystąpił w bloku try-catch
